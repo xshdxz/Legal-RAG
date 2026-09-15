@@ -111,7 +111,8 @@ def _prune(store: Chroma) -> None:
     if len(ids) <= MAX_ENTRIES:
         return
     metas = data.get("metadatas") or []
-    ordered = sorted(zip(ids, metas), key=lambda item: float((item[1] or {}).get("created_at", 0) or 0))
+    ordered = sorted(zip(ids, metas, strict=False),
+                    key=lambda item: float((item[1] or {}).get("created_at", 0) or 0))
     stale_ids = [doc_id for doc_id, _ in ordered[:len(ids) - MAX_ENTRIES]]
     if stale_ids:
         store.delete(ids=stale_ids)
@@ -134,7 +135,6 @@ def cache_stats() -> dict:
     store = get_cache_store()
     data = store.get(include=["metadatas"])
     metas = data.get("metadatas") or []
-    now = time.time()
     fresh = sum(1 for m in metas if _is_fresh(m or {}))
     return {
         "total": len(metas),

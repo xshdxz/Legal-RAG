@@ -1,9 +1,10 @@
-import streamlit as st
 import hmac
-import sys
 import os
+import sys
 import uuid
+
 import redis
+import streamlit as st
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -12,8 +13,8 @@ from langchain_core.messages import AIMessage, HumanMessage
 from src.agent import get_agent
 from src.logging_utils import get_logger
 from src.memory import compress_history
+from src.security import mask_pii_report
 from src.semantic_cache import get_cached_response, update_cache
-from src.security import mask_pii
 
 logger = get_logger(__name__)
 
@@ -24,14 +25,14 @@ st.markdown("""
         <style>
         /* 1. 不要完全隐藏 header，而是让它透明 */
         header { background: transparent !important; }
-        
+
         /* 2. 美化侧边栏 */
         [data-testid="stSidebar"] {
             background-color: #f9f9f9;
             border-right: 1px solid #ebebeb;
             padding-top: 10px;
         }
-        
+
         /* 3. 主内容区居中并留出空间 */
         .block-container {
             max-width: 850px;
@@ -273,8 +274,7 @@ def stream_agent_response(prompt: str, config: dict):
                 agent.update_state(config, {"messages": [HumanMessage(prompt), AIMessage(cached_answer)]})
             except Exception as exc:               # noqa: BLE001
                 logger.warning("缓存命中写回记忆失败: %s", exc)
-            for char in cached_answer:
-                yield char
+            yield from cached_answer
             return
 
     compress_history(agent, config, messages)
@@ -311,13 +311,16 @@ with col2:
 
 # 5.2 输入框
 if prompt := st.chat_input("给 AI 法律顾问发送消息"):
-    st.session_state.messages.append({"role": "user", "content": prompt})
+    # 先脱敏，再落任何状态：送进模型的和存进会话状态的必须是同一份文本。
+    # 原来存的是原文，等于把未脱敏的内容留在了界面状态里 ——
+    # 将来一旦做「导出会话记录」或「上报 bad case」，泄露的就是原文。
+    safe_prompt, pii_hits = mask_pii_report(prompt)
+    st.session_state.messages.append({"role": "user", "content": safe_prompt})
     with st.chat_message("user"):
-        st.markdown(prompt)
+        st.markdown(safe_prompt)
 
-    safe_prompt = mask_pii(prompt)
-    if safe_prompt != prompt:
-        st.info("🛡️ 检测到敏感信息，已自动脱敏。")
+    if pii_hits:
+        st.info("🛡️ 检测到" + "、".join(pii_hits) + "，已自动脱敏后送入模型。")
 
     with st.chat_message("assistant"):
         with st.spinner("正在查阅法条，思考中..."):
@@ -336,4 +339,10 @@ if prompt := st.chat_input("给 AI 法律顾问发送消息"):
                 answer = None
 
     if answer:
-        st.session_state.messages.append({"role": "assistant", "content": answer})
+        # 输出侧再兜一道：模型有可能把用户输入里的敏感信息复述回来。
+        # 注意回答是流式直接显示的，这里只能保证「落进会话状态」的那份是脱敏的；
+        # 一旦真的命中，说明模型复述了敏感信息，记一条 warning 以便发现。
+        safe_answer, answer_hits = mask_pii_report(answer)
+        if answer_hits:
+            logger.warning("模型输出中检测到 %s，已从会话记录中脱敏", "、".join(answer_hits))
+        st.session_state.messages.append({"role": "assistant", "content": safe_answer})

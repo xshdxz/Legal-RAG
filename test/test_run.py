@@ -12,9 +12,9 @@ import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from langchain_core.messages import ToolMessage     # noqa: E402
+from langchain_core.messages import ToolMessage  # noqa: E402
 
-from src.agent import get_agent                    # noqa: E402
+from src.agent import get_agent  # noqa: E402
 
 DEFAULT_QUESTION = "公司不给我交社保，我能告他吗？"
 

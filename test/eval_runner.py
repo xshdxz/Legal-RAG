@@ -38,10 +38,10 @@ import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from langchain_core.messages import ToolMessage                    # noqa: E402
+from langchain_core.messages import ToolMessage  # noqa: E402
 
-from src.agent import get_agent                                    # noqa: E402
-from src.logging_utils import get_logger                           # noqa: E402
+from src.agent import get_agent  # noqa: E402
+from src.logging_utils import get_logger  # noqa: E402
 
 logger = get_logger(__name__)
 
@@ -73,7 +73,7 @@ ERROR_MARKERS = ("RemoteProtocolError", "peer closed connection", "Connection", 
 
 
 def load_eval_set(path: str = EVAL_SET) -> list[dict]:
-    with open(path, "r", encoding="utf-8") as handle:
+    with open(path, encoding="utf-8") as handle:
         return json.load(handle)
 
 

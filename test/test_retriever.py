@@ -13,7 +13,7 @@ import time
 # 脚本自己把仓库根目录加进 sys.path，这样在仓库根目录直接 python test/xxx.py 也能跑
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from src.retriever import search_and_rerank     # noqa: E402
+from src.retriever import search_and_rerank  # noqa: E402
 
 DEFAULT_QUESTION = "公司不给我交社保，我能告他吗？"
 

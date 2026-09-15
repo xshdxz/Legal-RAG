@@ -1,0 +1,110 @@
+{
+  "_comment": "语料清单：记录每部法律的版本与时效信息。db_utils 建库时会把这些字段写进每条法条的元数据；status 非 effective 时，检索结果会带修订提示。新增语料后请在这里补一条。",
+  "_schema": {
+    "law": "法名全称（用于生成引用，优先于自动识别）",
+    "issuer": "制定/发布机关",
+    "version_date": "本文件对应的版本日期（通常取自文件名）",
+    "effective_date": "施行日期",
+    "status": "effective=现行有效 / amended=已被修订 / repealed=已废止"
+  },
+  "files": {
+    "民法典.txt": {
+      "law": "中华人民共和国民法典",
+      "issuer": "全国人民代表大会",
+      "version_date": "2020-05-28",
+      "effective_date": "2021-01-01",
+      "status": "effective"
+    },
+    "中华人民共和国劳动法_20181229.txt": {
+      "law": "中华人民共和国劳动法",
+      "issuer": "全国人民代表大会常务委员会",
+      "version_date": "2018-12-29",
+      "effective_date": "1995-01-01",
+      "status": "effective"
+    },
+    "中华人民共和国劳动合同法_20121228.txt": {
+      "law": "中华人民共和国劳动合同法",
+      "issuer": "全国人民代表大会常务委员会",
+      "version_date": "2012-12-28",
+      "effective_date": "2008-01-01",
+      "status": "effective"
+    },
+    "中华人民共和国社会保险法_20181229.txt": {
+      "law": "中华人民共和国社会保险法",
+      "issuer": "全国人民代表大会常务委员会",
+      "version_date": "2018-12-29",
+      "effective_date": "2011-07-01",
+      "status": "effective"
+    },
+    "中华人民共和国劳动争议调解仲裁法_20071229.txt": {
+      "law": "中华人民共和国劳动争议调解仲裁法",
+      "issuer": "全国人民代表大会常务委员会",
+      "version_date": "2007-12-29",
+      "effective_date": "2008-05-01",
+      "status": "effective"
+    },
+    "中华人民共和国公司法_20231229.txt": {
+      "law": "中华人民共和国公司法",
+      "issuer": "全国人民代表大会常务委员会",
+      "version_date": "2023-12-29",
+      "effective_date": "2024-07-01",
+      "status": "effective"
+    },
+    "中华人民共和国民事诉讼法_20230901.txt": {
+      "law": "中华人民共和国民事诉讼法",
+      "issuer": "全国人民代表大会常务委员会",
+      "version_date": "2023-09-01",
+      "effective_date": "2024-01-01",
+      "status": "effective"
+    },
+    "中华人民共和国网络安全法_20251028.txt": {
+      "law": "中华人民共和国网络安全法",
+      "issuer": "全国人民代表大会常务委员会",
+      "version_date": "2025-10-28",
+      "effective_date": "2026-01-01",
+      "status": "effective"
+    },
+    "中华人民共和国治安管理处罚法_20250627.txt": {
+      "law": "中华人民共和国治安管理处罚法",
+      "issuer": "全国人民代表大会常务委员会",
+      "version_date": "2025-06-27",
+      "effective_date": "2026-01-01",
+      "status": "effective"
+    },
+    "中华人民共和国宪法（2018年修正文本）_20180311.txt": {
+      "law": "中华人民共和国宪法",
+      "issuer": "全国人民代表大会",
+      "version_date": "2018-03-11",
+      "effective_date": "2018-03-11",
+      "status": "effective"
+    },
+    "劳动保障监察条例_20041101.txt": {
+      "law": "劳动保障监察条例",
+      "issuer": "国务院",
+      "version_date": "2004-11-01",
+      "effective_date": "2004-12-01",
+      "status": "effective"
+    },
+    "工伤保险条例_20101220.txt": {
+      "law": "工伤保险条例",
+      "issuer": "国务院",
+      "version_date": "2010-12-20",
+      "effective_date": "2011-01-01",
+      "status": "effective"
+    },
+    "计算机软件保护条例_20130130.txt": {
+      "law": "计算机软件保护条例",
+      "issuer": "国务院",
+      "version_date": "2013-01-30",
+      "effective_date": "2002-01-01",
+      "status": "effective"
+    },
+    "最高人民法院关于审理劳动争议案件适用法律问题的解释（一）_20201229.txt": {
+      "law": "最高人民法院关于审理劳动争议案件适用法律问题的解释（一）",
+      "issuer": "最高人民法院",
+      "version_date": "2020-12-29",
+      "effective_date": "2021-01-01",
+      "status": "effective"
+    }
+  }
+}

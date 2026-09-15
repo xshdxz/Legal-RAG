@@ -4,13 +4,13 @@
 
 ## 1. 项目概览
 
-**Legal RAG Agent（法律问答智能体）**：基于 LangGraph + RAG 的中国法律问答系统，内置《民法典》《劳动法》《社会保险法》等 9 部法律法规全文语料（共 1866 条法条）。
+**Legal RAG Agent（法律问答智能体）**：基于 LangGraph + RAG 的中国法律问答系统，内置《民法典》《公司法》《劳动合同法》《民事诉讼法》等 **14 部**法律法规全文语料（共 **2747 条**法条）。
 
 核心链路：
 
 `Streamlit UI → PII 脱敏 → 语义缓存（仅会话首轮）→ ReAct Agent → super_legal_search 工具 → Query 改写 → BM25 + 向量混合检索 → BGE 重排 → 结构化法条片段 → 带引用回答 → Redis 记忆（带 TTL）`
 
-仓库已 `git init`（首个 commit 需要你先配置 `git config user.name / user.email` 再执行）。
+仓库已 `git init` 并有首个 commit（若需以你自己的身份提交，先 `git config user.name / user.email`）。
 
 ## 2. 运行环境（最容易踩坑的地方）
 
@@ -36,14 +36,19 @@ src/                     生产代码（唯一需要维护的代码目录）
   agent.py               create_react_agent + Redis 记忆（带 TTL，可降级为进程内）+ AGENT_PROMPT
   retriever.py           混合检索 + BGE 重排（惰性加载）+ 结构化法条片段
   tools.py               对外暴露的 LangChain 工具 super_legal_search
-  config.py              LLM / Embedding / 向量库工厂与路径常量
-  db_utils.py            建库与体检：按「行首 + 连续条号」切分，写入法名/条号/章节元数据
+  config.py              LLM / Embedding / 向量库工厂（从 paths 取路径，并对外重新导出）
+  db_utils.py            建库与体检：按「行首 + 连续条号」切分，写入法名/条号/章节/时效元数据
   semantic_cache.py      语义缓存：TTL + 版本号 + 去重覆盖 + 上限淘汰
   logging_utils.py       统一日志出口（UTF-8 安全，LOG_LEVEL 控制级别）
-  security.py            mask_pii()：手机号 / 18 位身份证 / 银行卡 脱敏
-legal_docs/              语料：9 个 .txt 法条全文（8 个 GBK + 民法典 UTF-8），文件名即来源
+  security.py            PII 脱敏：手机号/身份证/银行卡/邮箱/案号，返回命中类型
+  paths.py               **零依赖**的路径常量（分层最底层，便于单测）
+  text_utils.py          **零依赖**的中文数字与条号解析
+  fusion.py              **轻依赖**的 RRF 融合（只依赖 langchain_core）
+  memory.py              历史压缩：用 REMOVE_ALL_MESSAGES 真正替换历史
+legal_docs/              语料：14 个 .txt 法条全文 + _manifest.json（版本/时效清单）
 models/                  本地模型：bge-small-zh-v1.5、bge-reranker-base（用 download_models.py 下载）
-chroma_db/               向量库（gitignored）；collection legal_docs，1866 条，元数据含 law/article/article_no/chapter
+chroma_db/               向量库（gitignored）；collection legal_docs，2747 条，元数据含 law/article/chapter/status
+docs/reports/            历史评估报告归档（test/ 只放脚本，不放产物）
 chroma_cache/            语义缓存库（gitignored）
 test/
   audit_db.py            向量库体检：条号是否 1..N 连续、有无缺失/重复/缺元数据
@@ -54,6 +59,9 @@ test/
   test_app_smoke.py      Streamlit 页面渲染冒烟（AppTest，无需浏览器）
   test_retriever.py      检索链路冒烟
   test_run.py            Agent 端到端冒烟
+  unit/                  **单元测试**（零模型依赖，CI 里跑，秒级完成）
+pyproject.toml           ruff 与 pytest 配置
+.github/workflows/ci.yml CI：ruff + 语法编译 + 单元测试
 download_models.py       下载本地模型（走 hf-mirror 镜像）
 rebuild_db.py            重建向量库入口
 requirements-torch.txt   torch / torchvision（CPU 源）
@@ -77,6 +85,8 @@ python test/test_memory.py                # 验证记忆压缩是否真的生效
 python test/test_auth.py                  # 验证访问口令是否拦得住
 python test/test_app_smoke.py             # Streamlit 页面渲染冒烟（--ask 会真实提问一次）
 cd test; python eval_runner.py --limit 5  # 评估（可加 --report r.json）
+python -m pytest                          # 单元测试（零模型依赖，秒级完成）
+python -m ruff check src test             # 静态检查
 docker compose up -d --build              # 容器化部署（app:8501 + redis:6379）
 ```
 
@@ -102,7 +112,11 @@ docker compose up -d --build              # 容器化部署（app:8501 + redis:6
 5. **改历史必须用 REMOVE_ALL_MESSAGES**：`messages` 通道是 `add_messages` reducer，`update_state` 传消息是「经过 reducer」而不是覆盖；只传一列新消息只会追加。要整段替换必须带 `RemoveMessage(id=REMOVE_ALL_MESSAGES)`。
 6. **重建向量库时不要让其他进程占用它**：Windows 上目录被占用会导致换库失败（脚本会回滚并保留旧库）。重建前请先停掉 Streamlit。
 7. **语义缓存只对会话首轮生效**：多轮追问依赖上下文，跨会话复用缓存必然给出错误答案。这个判断在 `app.py`，不要在缓存模块里放开。
-8. **一致性债**：`db_utils.py` 在写库侧仍用 `langchain_community` 的 BM25/ChatPrompt 生态（`retriever.py` 用 `langchain_classic.EnsembleRetriever`，向量库统一用 `langchain_chroma`）。改相关文件时可顺手统一，但不要为清理而大范围重构。
+8. **保持分层，别把重依赖放回模块顶层**：依赖方向是
+   `paths.py / text_utils.py（零依赖）→ fusion.py / db_utils.py（langchain_core）→ config.py（langchain）→ retriever.py（模型）→ agent → app`。
+   重依赖（pymupdf / chromadb / torch / FlagEmbedding）一律**在函数内部导入**。
+   理由很实际：`import src.db_utils` 曾经会把 chromadb 和 torch 一起拉起来，
+   导致「切分算法」这种纯逻辑没法在 CI 里单测。现在 CI 只装 4 个包就能跑完 34 个单测。
 9. **UI 占位控件**：`app.py` 的「深度思考 / 智能搜索」已显式 `disabled`，未接逻辑；底部显示的记忆后端来自 `agent.memory_backend`。
 10. **不要把服务裸露到公网**：应用没有内置鉴权，而背后是按量付费的 API。`APP_PASSWORD` 留空 = 不校验（仅限本机）；`docker-compose.yml` 默认只把端口绑到 `127.0.0.1`，要对外必须先设口令再 `APP_BIND=0.0.0.0`。
 11. **评估指标本身也会骗人**：
@@ -118,13 +132,19 @@ docker compose up -d --build              # 容器化部署（app:8501 + redis:6
   - 生成层关键词命中、拒答层、端到端 P50/P90 与工具调用次数；
   - 异常用例单独统计，**不混进分母**（原实现 continue 跳过但分母仍是 30，网络越差数字越低）。
 - **改了评估口径之后，先拿 `eval_report_*.json` 里的历史回答做离线回归**，确认新规则对旧数据的判定符合预期，再跑昂贵的全量评估。
-- 无 pytest 使用习惯：`test/` 下都是可直接运行的脚本；`requirements-dev.txt` 已带 pytest，想写单测可以自行引入。
+- `python -m pytest`：**单元测试**（`test/unit/`）。只覆盖不需要模型、网络与 API Key 的纯逻辑，
+   CI 里几秒钟跑完；已把踩过的坑固定成回归用例（法条切分、PII 规则顺序、RRF 排序、记忆裁剪对齐）。
+- `python -m ruff check src test`：静态检查。配置在 `pyproject.toml`（忽略了 E501 与 UP031 ——
+  全项目统一用 % 格式化，属于有意选择）。
+- `test/` 根目录下是**需要模型的手工脚本**（冒烟、体检、评估），不放进 CI。
 
 ## 8. 改动指引
 
 - 改检索/重排 → `src/retriever.py`（常量在文件顶部）。
 - 改回答风格 / 引用规范 / 安全策略 → `src/agent.py` 的 `AGENT_PROMPT`。引用信息由检索层提供，提示词只要求模型「照抄」。
-- 增删语料 → 放进 `legal_docs/` 后 `python rebuild_db.py` **并必须跑** `python test/audit_db.py` 检查条号是否连续。
+- 增删语料 → 放进 `legal_docs/` **并在 `legal_docs/_manifest.json` 补一条**（法名/版本/施行日期/status），
+  然后 `python rebuild_db.py` **并必须跑** `python test/audit_db.py` 检查条号是否连续。
+  语料一旦变化，记得回头核对 `eval_set.json` 的 `gold_laws` —— 新收录的法律可能让某道「拒答题」变成正常可答题。
 - 加工具 → `src/tools.py` 用 `@tool` 定义并挂到 `agent.py` 的 tools 列表。
 - 改 UI → `src/app.py`（`@st.cache_resource` 缓存的 Agent 与 Redis 客户端在代码变更后需重启 Streamlit）。
 - 提交前自检：`python test/audit_db.py` 通过 + `python test/test_retriever.py` 能返回带《法名》+ 条号的片段。

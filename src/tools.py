@@ -19,7 +19,11 @@ def super_legal_search(question: str) -> str:
     需要什么法律依据时，使用此工具。
     输入应是用户的问题本身（口语化表达也可以，工具内部会自动改写为法律术语）。
     """
-    logger.info("工具调用：检索 %s", question)
+    # 只记长度，不把用户问题原文写进日志 —— 日志通常长期留存且没有脱敏，
+    # 而评估脚本、测试脚本调用本工具时传的是未脱敏的原文。
+    # 需要排查具体检索词时把 LOG_LEVEL 调成 DEBUG。
+    logger.info("工具调用：检索（%d 字）", len(question))
+    logger.debug("检索内容：%s", question)
     result = search_and_rerank(question)
     logger.debug("检索返回 %d 字", len(result))
     return result

@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: 安装轻量依赖
+        # 只装静态检查和单测需要的包。
+        # 刻意不装 torch / FlagEmbedding / chromadb —— CI 里装不起也跑不动模型，
+        # 所以这里只跑「纯逻辑」测试（切分、脱敏、RRF、记忆裁剪），几秒钟完成。
+        run: pip install ruff pytest langchain-core langgraph
+
+      - name: 静态检查 (ruff)
+        run: ruff check src test
+
+      - name: 语法编译检查
+        run: python -m compileall -q src test
+
+      - name: 单元测试 (不需要模型 / 网络 / API Key)
+        run: python -m pytest

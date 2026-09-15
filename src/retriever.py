@@ -22,8 +22,10 @@ from langchain_community.retrievers import BM25Retriever
 from langchain_core.documents import Document
 from langchain_core.prompts import ChatPromptTemplate
 
-from src.config import PROJECT_ROOT, get_llm, get_vectorstore
+from src.config import get_llm, get_vectorstore
+from src.fusion import rrf_fuse
 from src.logging_utils import get_logger
+from src.paths import RERANKER_MODEL_DIR
 
 logger = get_logger(__name__)
 
@@ -37,7 +39,6 @@ TOP_K = 5                   # 最多给模型几条法条
 # 实测 40 条候选要 19s、21 条要 4.5s。既然最终只取前 5 条，
 # 就没必要把整张候选表都精读一遍 —— 先按名次融合排出优先级，只精读最有希望的一批。
 RERANK_MAX_CANDIDATES = int(os.getenv("RERANK_MAX_CANDIDATES", "15"))
-RRF_K = 60                  # RRF 的平滑常数，取 60 是原论文的默认值
 NO_RESULT_HINT = "【查询失败】未找到相关法条，请停止重试，告知用户知识库暂无收录。"
 
 REWRITE_PROMPT = ChatPromptTemplate.from_messages([
@@ -56,7 +57,7 @@ REWRITE_PROMPT = ChatPromptTemplate.from_messages([
 @lru_cache(maxsize=1)
 def get_reranker() -> FlagReranker:
     """BGE 重排模型。只加载一次，第一次真正要用时才加载。"""
-    path = os.path.join(PROJECT_ROOT, "models", "bge-reranker-base")
+    path = RERANKER_MODEL_DIR
     logger.info("加载重排模型: %s", path)
     return FlagReranker(path, use_fp16=False)
 
@@ -101,37 +102,6 @@ def rewrite_question(question: str, llm=None) -> str:
     return rewritten
 
 
-def _doc_key(doc: Document) -> tuple:
-    """去重键：优先用 (法名, 条号)，没有元数据时退回文件名 + 正文前缀。"""
-    meta = doc.metadata or {}
-    if meta.get("law") and meta.get("article_no") is not None:
-        return (meta["law"], int(meta["article_no"]))
-    return (meta.get("source", ""), (doc.page_content or "")[:80])
-
-
-def _rrf_fuse(ranked_lists: list[list[Document]]) -> list[Document]:
-    """RRF（Reciprocal Rank Fusion）：按「名次」融合多路召回结果。
-
-    为什么不能直接拼接：原实现是「原句召回的全部结果 + 改写句召回的全部结果」首尾相接，
-    于是改写句那一路的结果被整体排到了后面 —— 它排第 1 的文档，名次可能还不如
-    原句那一路排第 25 的。现在要按名次截断取前 N 条，这种排序是致命的。
-
-    RRF 的做法：某文档的得分 = Σ 1/(K + 它在该路的排名)。
-    排第 1 得 1/61，排第 10 得 1/70 —— 名次越靠前分越高，
-    同时在两路都出现的文档会累加，自然浮到前面。这也是 EnsembleRetriever 内部融合
-    BM25 与向量结果时用的同一套算法，这里只是把它再往上用一层。
-    """
-    scores: dict = {}
-    documents: dict = {}
-    for ranked in ranked_lists:
-        for rank, doc in enumerate(ranked, start=1):
-            key = _doc_key(doc)
-            documents.setdefault(key, doc)
-            scores[key] = scores.get(key, 0.0) + 1.0 / (RRF_K + rank)
-    ordered = sorted(scores.items(), key=lambda item: item[1], reverse=True)
-    return [documents[key] for key, _ in ordered]
-
-
 def retrieve_documents(question: str, top_k: int = TOP_K) -> list[Document]:
     """检索主流程：改写 → 双路并行召回 → 合并去重 → 重排 → 阈值过滤。"""
     started = time.perf_counter()
@@ -146,7 +116,8 @@ def retrieve_documents(question: str, top_k: int = TOP_K) -> list[Document]:
         docs_original = future_original.result()
         docs_rewritten = future_rewritten.result()
 
-    fused = _rrf_fuse([docs_original, docs_rewritten])
+    # 融合逻辑已抽到 src/fusion.py（纯算法、零重依赖，可在 CI 里单测）
+    fused = rrf_fuse([docs_original, docs_rewritten])
     after_recall = time.perf_counter()
     candidates = fused[:RERANK_MAX_CANDIDATES]
     logger.info("召回：原句 %d 条 + 改写句 %d 条 → RRF 融合 %d 条 → 取前 %d 条送重排",
@@ -160,7 +131,11 @@ def retrieve_documents(question: str, top_k: int = TOP_K) -> list[Document]:
     if not isinstance(scores, list):        # 只有 1 条候选时 FlagEmbedding 返回标量而不是列表
         scores = [scores]
 
-    ranked = sorted(zip(scores, candidates), key=lambda item: item[0], reverse=True)
+    # 长度不一致说明 FlagEmbedding 的行为和预期不符（历史上它只有 1 条输入时会返回标量），
+    # 与其静默截断，不如留下一条可查的告警。
+    if len(scores) != len(candidates):
+        logger.warning("重排分数与候选数不一致：%d vs %d", len(scores), len(candidates))
+    ranked = sorted(zip(scores, candidates, strict=False), key=lambda item: item[0], reverse=True)
     for rank, (score, doc) in enumerate(ranked[:5], 1):
         meta = doc.metadata or {}
         logger.debug("  重排 #%d 得分=%.4f 《%s》%s", rank, score,
@@ -185,6 +160,11 @@ def format_snippets(docs: list[Document]) -> str:
         head = "【法条片段 %d】《%s》%s" % (index, law, meta.get("article", ""))
         if meta.get("chapter"):
             head += "（%s）" % meta["chapter"]
+        # 时效提示：库里的版本不是现行有效时，必须让模型看见并转告用户。
+        # status / version_date 来自 legal_docs/_manifest.json，建库时写进元数据。
+        if meta.get("status") and meta["status"] != "effective":
+            head += "（⚠️ 本库收录的是 %s 版本，该法此后可能已修订，引用前请核实最新版本）" % (
+                meta.get("version_date") or "较早")
         blocks.append(head + "\n" + (doc.page_content or ""))
     return "\n\n".join(blocks)
 

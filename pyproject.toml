@@ -1,0 +1,23 @@
+# 工具配置集中放这里：ruff（静态检查）与 pytest（单元测试）。
+# 注意：本文件不参与打包（项目是应用而非库），只作为工具配置的落脚点。
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+# 归档学习代码、数据与模型目录不参与检查
+exclude = ["docs", "models", "chroma_db", "chroma_cache", "legal_docs"]
+
+[tool.ruff.lint]
+# E/W=pycodestyle, F=pyflakes, I=isort, B=bugbear, UP=pyupgrade
+select = ["E", "W", "F", "I", "B", "UP"]
+ignore = [
+    "E501",   # 行宽交给 line-length，不再单独报
+    "B008",   # Streamlit / FastAPI 风格的函数默认值调用
+    "UP031",  # 全项目统一用 % 格式化（日志场景更直观），不做 f-string 现代化
+]
+
+[tool.pytest.ini_options]
+# 只跑不需要模型、网络与 API Key 的单元测试 —— 这样 CI 才能几秒钟跑完
+testpaths = ["test/unit"]
+pythonpath = ["."]
+addopts = "-q"

@@ -18,7 +18,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from src.retriever import retrieve_documents     # noqa: E402
+from src.retriever import retrieve_documents  # noqa: E402
 
 EVAL_SET = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "eval_set.json")
 

@@ -28,16 +28,30 @@ logger = get_logger(__name__)
 # HuggingFace 镜像兜底：仅在环境里没有显式配置时生效
 os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
 
-# 动态获取项目根目录：所有数据/模型路径都基于它，保证与当前工作目录无关
-PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# 路径常量统一放在零依赖的 src/paths.py，这里重新导出，保持既有调用方不受影响
+from src.paths import (  # noqa: E402  (放在 env 设置之后是有意的)
+    CACHE_DB_DIR,
+    COLLECTION_NAME,
+    EMBEDDING_MODEL_DIR,
+    LEGAL_DOCS_DIR,
+    MODELS_DIR,
+    PROJECT_ROOT,
+    RERANKER_MODEL_DIR,
+    VECTOR_DB_DIR,
+)
+
+# 显式声明这些名字是「有意重新导出」的：它们来自 src.paths，
+# 但历史上一直从这里 import（semantic_cache 等模块就依赖 PROJECT_ROOT），
+# 所以保留出口。写进 __all__ 既表明意图，也让静态检查不再报「未使用导入」。
+__all__ = [
+    "PROJECT_ROOT", "LEGAL_DOCS_DIR", "MODELS_DIR", "EMBEDDING_MODEL_DIR",
+    "RERANKER_MODEL_DIR", "VECTOR_DB_DIR", "CACHE_DB_DIR", "COLLECTION_NAME",
+    "LLM_MODEL", "LLM_BASE_URL", "get_llm", "get_embeddings", "get_vectorstore",
+    "get_retriever",
+]
 
 LLM_MODEL = os.getenv("LLM_MODEL", "deepseek-chat")
 LLM_BASE_URL = os.getenv("LLM_BASE_URL", "https://api.deepseek.com/v1")
-EMBEDDING_MODEL_DIR = os.path.join(PROJECT_ROOT, "models", "bge-small-zh-v1.5")
-RERANKER_MODEL_DIR = os.path.join(PROJECT_ROOT, "models", "bge-reranker-base")
-VECTOR_DB_DIR = os.path.join(PROJECT_ROOT, "chroma_db")
-CACHE_DB_DIR = os.path.join(PROJECT_ROOT, "chroma_cache")
-COLLECTION_NAME = "legal_docs"
 
 
 def get_llm(temperature: float = 0.1) -> ChatOpenAI:

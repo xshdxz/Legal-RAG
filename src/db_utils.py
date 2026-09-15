@@ -1,9 +1,9 @@
-"""
+r"""
 建库工具：把 legal_docs/ 下的法律原文解析成「一条法条 = 一条向量记录」。
 
 v2 解析策略（重写原因）：
   1. 法律文本有强结构先验：正式条文独占一行且位于行首，编号从「第一条」严格连续递增。
-     实测本仓库 9 部法律全部满足「行首编号 1..N 严格连续」。
+     实测本仓库 14 部法律全部满足「行首编号 1..N 严格连续」。
   2. 所以切分依据是「行首 + 编号 == 上一条编号 + 1」，
      而不是「文本中任意位置出现的 第X条」。
      旧实现先用 re.sub(r"\s+", " ") 把换行折叠掉，再用 re.split(r"(?=第X条)") 全局切分，
@@ -11,31 +11,31 @@ v2 解析策略（重写原因）：
      （例如「第四百零二条 以本法第三百九十五条…」中的「第三百九十五条」）
      也当成了条文边界：条文被腰斩，后半截被挂到被引用的条号上，
      条头又因为长度不足 15 字被丢弃 —— 结果就是引用错法条。
-  3. 每条记录带 法名 / 条号 / 章节 元数据，检索结果可以直接生成不需要模型猜测的准确引用。
+  3. 每条记录带 法名 / 条号 / 章节 / 时效 元数据，检索结果可以直接生成
+     不需要模型猜测的准确引用，并能在法律已被修订时给出提示。
 """
 from __future__ import annotations
 
 import gc
 import glob
+import json
 import os
 import re
 import shutil
 from typing import Any
 
-try:                     # PyMuPDF 新版去掉了 fitz 别名，这里做兼容
-    import pymupdf
-except ImportError:      # pragma: no cover - 老版本
-    import fitz as pymupdf
-
-from langchain_chroma import Chroma
+# 重依赖一律改成局部导入：pymupdf 只在解析 PDF 时用，chromadb 与向量模型更重
+# （chromadb 会拉进一整套 Rust 绑定，模型要 torch）。
+# 本模块最核心的 parse_articles 其实是纯文本处理，把它做成「可被单测」
+# 才是关键 —— 而 CI 里装不起也跑不动这些模型。
+# 于是模块级只保留 langchain_core 这种轻依赖。
 from langchain_core.documents import Document
 
-from src.config import COLLECTION_NAME, PROJECT_ROOT, get_embeddings
+from src.paths import COLLECTION_NAME, LEGAL_DOCS_DIR, VECTOR_DB_DIR
+from src.text_utils import CN_NUM as _CN_NUM
+from src.text_utils import cn_to_int
 
 # ------------------------------------------------------------------ 常量与正则
-_CN_DIGITS = {"零": 0, "一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
-_CN_UNITS = {"十": 10, "百": 100, "千": 1000}
-_CN_NUM = "零一二三四五六七八九十百千万"
 
 # 行首条文，例如「　　第四百零二条 以本法…」。负向断言避免把「第六十三条之一」截成「第六十三条」
 ARTICLE_RE = re.compile(r"^[\s\u3000]*第([" + _CN_NUM + r"]+)条(?!之)")
@@ -48,19 +48,15 @@ HEADING_LEVELS = ("编", "分编", "章", "节")
 FALLBACK_RE = re.compile(r"(?<=[。！？；])\s*(?=第[" + _CN_NUM + r"]+条)")
 # 法名识别：文件名兜底时用来判断像不像一部法律的标题
 _TITLE_TAILS = ("法典", "法", "条例", "规定", "解释", "宪法", "通则", "办法")
+# 语料清单：记录每部法律的版本与时效，放在 legal_docs/ 下
+MANIFEST_NAME = "_manifest.json"
 
 # ------------------------------------------------------------------ 基础工具
-def cn_to_int(text: str) -> int:
-    """把中文数字转成阿拉伯数字：'四百零二' -> 402，'一千二百六十' -> 1260。"""
-    section = 0
-    current = 0
-    for ch in text:
-        if ch in _CN_UNITS:
-            section += (current or 1) * _CN_UNITS[ch]
-            current = 0
-        elif ch in _CN_DIGITS:
-            current = _CN_DIGITS[ch]
-    return section + current
+# 说明：cn_to_int 已抽到 src/text_utils.py（零依赖，便于单测与复用），
+# 这里重新导出是为了不破坏既有调用方（from src.db_utils import cn_to_int）。
+__all__ = ["cn_to_int", "read_text", "read_pdf", "detect_law_title",
+           "parse_articles", "parse_articles_fallback", "load_manifest",
+           "load_documents", "rebuild_database", "audit_database", "MANIFEST_NAME"]
 
 
 def read_text(path: str) -> str:
@@ -70,15 +66,20 @@ def read_text(path: str) -> str:
     所以这个回退不是「防御性代码」，而是必须的。
     """
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             return f.read()
     except UnicodeDecodeError:
-        with open(path, "r", encoding="gbk") as f:
+        with open(path, encoding="gbk") as f:
             return f.read()
 
 
 def read_pdf(path: str) -> str:
     """用 PyMuPDF 抽取 PDF 文本，对中文法律 PDF 比较友好。"""
+    try:                     # PyMuPDF 新版去掉了 fitz 别名，这里做兼容
+        import pymupdf
+    except ImportError:      # pragma: no cover - 老版本
+        import fitz as pymupdf
+
     text = ""
     doc = pymupdf.open(path)
     try:
@@ -118,7 +119,7 @@ def parse_articles(text: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     def flush() -> None:
         if current is None:
             return
-        body = " ".join(l.strip() for l in current["lines"] if l.strip())
+        body = " ".join(line.strip() for line in current["lines"] if line.strip())
         body = re.sub(r"[\s\u3000]+", " ", body).strip()
         # 清掉原文里的页码残留（例如「－6－」），否则会污染最后一条法条的向量
         body = re.sub(r"[\uFF0D\u2010-\u2015]\s*\d{1,3}\s*[\uFF0D\u2010-\u2015]", " ", body)
@@ -136,7 +137,7 @@ def parse_articles(text: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
                 current = {
                     "article": "第" + head.group(1) + "条",
                     "article_no": number,
-                    "chapter": " / ".join(headings[l] for l in HEADING_LEVELS if l in headings),
+                    "chapter": " / ".join(headings[level] for level in HEADING_LEVELS if level in headings),
                     "lines": [raw_line],
                 }
                 expected += 1
@@ -191,13 +192,31 @@ def parse_articles_fallback(text: str) -> list[dict[str, Any]]:
 
 
 # ------------------------------------------------------------------ 语料装载
+def load_manifest(docs_dir: str) -> dict[str, dict]:
+    """读取 legal_docs/_manifest.json 里的版本与时效信息。
+
+    清单是可选的：读不到就返回空 dict，建库照常进行（只是少了时效元数据），
+    这样新增语料时不会因为忘了写清单而卡住建库流程。
+    """
+    path = os.path.join(docs_dir, MANIFEST_NAME)
+    if not os.path.exists(path):
+        return {}
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return (json.load(handle) or {}).get("files", {}) or {}
+    except Exception as exc:                       # noqa: BLE001
+        print("  [警告] 语料清单解析失败，本次将不带时效元数据: " + str(exc))
+        return {}
+
+
 def load_documents(docs_dir: str | None = None) -> tuple[list[Document], dict[str, Any]]:
     """遍历 legal_docs/，返回可直接写入向量库的 Document 列表与逐文件报告。"""
-    docs_dir = docs_dir or os.path.join(PROJECT_ROOT, "legal_docs")
+    docs_dir = docs_dir or LEGAL_DOCS_DIR
     paths: list[str] = []
     for pattern in ("*.txt", "*.pdf"):
         paths.extend(sorted(glob.glob(os.path.join(docs_dir, pattern))))
 
+    manifest = load_manifest(docs_dir)
     documents: list[Document] = []
     report: dict[str, Any] = {}
 
@@ -215,13 +234,22 @@ def load_documents(docs_dir: str | None = None) -> tuple[list[Document], dict[st
             print("  [跳过] 内容为空: " + file_name)
             continue
 
-        law = detect_law_title(text, file_name)
+        # 法名优先取清单（人工确认过的），没有清单条目时再从未知文本里猜
+        spec = manifest.get(file_name, {})
+        law = spec.get("law") or detect_law_title(text, file_name)
         articles, info = parse_articles(text)
-        if not articles:
-            # 没有换行结构（例如整篇挤在一行）时兜底，并在报告中标注
+        # 兜底判据不能只看「切出 0 条」：整篇挤成一行时（某些 PDF 抽取结果），
+        # 行首切分仍会切出开头那一条 —— 于是不返回空、兜底永远不触发，
+        # 结果是把整部法律塞进一条向量记录里，而且悄无声息。
+        # 这里用「文中条号出现次数」与「实际切出条数」做比值体检：
+        # 正文里的交叉引用会让前者略大于后者（实测 14 部真实语料比值在 1.00~1.14），
+        # 一旦超过 2 就说明切分明显失败了。
+        article_hits = len(re.findall(r"第[" + _CN_NUM + r"]+条", text))
+        if not articles or (article_hits >= 5 and len(articles) * 2 < article_hits):
             articles = parse_articles_fallback(text)
             info["fallback"] = True
-            print("  [警告] " + file_name + " 未切出条文，已启用兜底切分，请人工抽查。")
+            print("  [警告] " + file_name + " 条号出现 " + str(article_hits)
+                  + " 次却只切出 " + str(len(articles)) + " 条，已启用兜底切分，请人工抽查。")
 
         for art in articles:
             documents.append(Document(
@@ -232,10 +260,16 @@ def load_documents(docs_dir: str | None = None) -> tuple[list[Document], dict[st
                     "article": art["article"],    # 中文条号，如「第四百零二条」
                     "article_no": art["article_no"],  # 阿拉伯条号，便于过滤/统计
                     "chapter": art["chapter"],    # 章节路径，如「第二编 物权 / 第十七章 抵押权」
+                    # 时效字段：status 不是 effective 时，检索结果会提示「可能已被修订」
+                    "version_date": spec.get("version_date", ""),
+                    "effective_date": spec.get("effective_date", ""),
+                    "status": spec.get("status", "unknown"),
+                    "issuer": spec.get("issuer", ""),
                 },
             ))
 
         info["law"] = law
+        info["in_manifest"] = bool(spec)
         report[file_name] = info
 
     return documents, report
@@ -250,6 +284,11 @@ def _build_vectorstore(documents: list[Document], target_dir: str) -> int:
     （上一版把 del 写在辅助函数里是无效的 —— 那只删掉了参数名，
      调用方仍然持有对象，句柄照样不释放。）
     """
+    # 局部导入：chromadb 与向量模型都只在真正建库时才需要，见文件头说明
+    from langchain_chroma import Chroma
+
+    from src.config import get_embeddings
+
     store = Chroma.from_documents(
         documents=documents,
         embedding=get_embeddings(),
@@ -273,8 +312,8 @@ def rebuild_database(docs_dir: str | None = None, db_dir: str | None = None) -> 
     与旧实现的区别：先建到临时目录，成功后再整体替换，失败则保留旧库，
     不会出现「删了旧库、新库又没建成」的空窗。
     """
-    db_dir = db_dir or os.path.join(PROJECT_ROOT, "chroma_db")
-    docs_dir = docs_dir or os.path.join(PROJECT_ROOT, "legal_docs")
+    db_dir = db_dir or VECTOR_DB_DIR
+    docs_dir = docs_dir or LEGAL_DOCS_DIR
 
     print("=" * 78)
     print("开始重建法律知识库")
@@ -346,7 +385,12 @@ def audit_database(db_dir: str | None = None) -> dict[str, Any]:
 
     这是判断「建库是否真的正确」的唯一可信手段，可用 test/audit_db.py 直接运行。
     """
-    db_dir = db_dir or os.path.join(PROJECT_ROOT, "chroma_db")
+    # 局部导入：审计同样要向量库与模型，但那是运行期才需要的东西
+    from langchain_chroma import Chroma
+
+    from src.config import get_embeddings
+
+    db_dir = db_dir or VECTOR_DB_DIR
     store = Chroma(
         persist_directory=db_dir,
         embedding_function=get_embeddings(),

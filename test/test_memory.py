@@ -21,11 +21,11 @@ import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import redis                                                            # noqa: E402
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage   # noqa: E402
+import redis  # noqa: E402
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage  # noqa: E402
 
-from src.agent import get_agent                                         # noqa: E402
-from src.memory import KEEP_RECENT_MESSAGES, compress_history           # noqa: E402
+from src.agent import get_agent  # noqa: E402
+from src.memory import KEEP_RECENT_MESSAGES, compress_history  # noqa: E402
 
 
 def cleanup(thread_id: str) -> None:

@@ -10,7 +10,6 @@ from langchain_core.messages import HumanMessage, RemoveMessage, SystemMessage
 from langchain_core.prompts import ChatPromptTemplate
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
 
-from src.config import get_llm
 from src.logging_utils import get_logger
 
 logger = get_logger(__name__)
@@ -61,6 +60,10 @@ def compress_history(agent, config: dict, messages: list,
     history_text = "\n".join(
         "%s: %s" % (m.type, m.content) for m in old_messages if getattr(m, "content", "")
     )
+    # 局部导入：get_llm 要拉 langchain_openai / chromadb 一整套，
+    # 而本模块的 safe_tail 是纯逻辑，不该为了它把重依赖挂到模块顶层。
+    from src.config import get_llm
+
     try:
         summary = (SUMMARY_PROMPT | get_llm(temperature=0)).invoke({"history": history_text}).content
     except Exception as exc:                       # noqa: BLE001 - 摘要失败不该影响本轮对话
