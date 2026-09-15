@@ -57,6 +57,14 @@ TOP_K = 5                   # 最多给模型几条法条
 RERANK_MAX_CANDIDATES = int(os.getenv("RERANK_MAX_CANDIDATES", "15"))
 # 一次最多精确取回几条：用户偶尔会在一句话里问好几个条号
 MAX_EXACT_ARTICLES = int(os.getenv("MAX_EXACT_ARTICLES", "3"))
+# 重排用哪个查询给候选打分。实测数据见 test/exp_rerank_query.py（27 道标注题）：
+#   rewritten（默认）law_hit@5 = 26/27，正确项平均排名 1.41
+#   original          law_hit@5 = 27/27，平均排名 1.52
+#   both              law_hit@5 = 27/27，平均排名 1.22（最好，但重排成本翻倍）
+# 改写是为了**召回**（把口语扩成法律术语），拿来**排序**未必最优 ——
+# 实测有一道题（竞业限制）用改写句打分时正确条文掉到第 6，用原问题则排第 1。
+# 差异只来自单个用例，样本不足以改默认值，所以先做成开关：想试就设 RERANK_QUERY=original（零成本）。
+RERANK_QUERY = os.getenv("RERANK_QUERY", "rewritten").strip().lower()
 NO_RESULT_HINT = "【查询失败】未找到相关法条，请停止重试，告知用户知识库暂无收录。"
 
 REWRITE_PROMPT = ChatPromptTemplate.from_messages([
@@ -205,10 +213,18 @@ def _retrieve_ranked(question: str) -> tuple[list[tuple[float, Document]], list[
         return [], exact
 
     reranker = get_reranker()
-    pairs = [[rewritten, doc.page_content] for doc in candidates]
+    # 打分查询的选择见文件头 RERANK_QUERY 的说明
+    query_variants = {"rewritten": [rewritten], "original": [question], "both": [rewritten, question]}
+    queries = query_variants.get(RERANK_QUERY, [rewritten])
+    pairs = [[query, doc.page_content] for query in queries for doc in candidates]
     scores = reranker.compute_score(pairs, normalize=True)
     if not isinstance(scores, list):        # 只有 1 条候选时 FlagEmbedding 返回标量而不是列表
         scores = [scores]
+
+    # 多种查询时按文档取平均：compute_score 返回的顺序是「先第一查询的全部候选，再第二查询的」
+    if len(queries) > 1 and len(scores) == len(candidates) * len(queries):
+        scores = [sum(scores[index + offset * len(candidates)] for offset in range(len(queries)))
+                  / len(queries) for index in range(len(candidates))]
 
     # 长度不一致说明 FlagEmbedding 的行为和预期不符（历史上它只有 1 条输入时会返回标量），
     # 与其静默截断，不如留下一条可查的告警。
