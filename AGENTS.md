@@ -1,0 +1,130 @@
+# AGENTS.md
+
+本文件为 AI 编码代理（以及新加入的开发者）提供本仓库的工作约定。**所有说明均已在本机实测**。
+
+## 1. 项目概览
+
+**Legal RAG Agent（法律问答智能体）**：基于 LangGraph + RAG 的中国法律问答系统，内置《民法典》《劳动法》《社会保险法》等 9 部法律法规全文语料（共 1866 条法条）。
+
+核心链路：
+
+`Streamlit UI → PII 脱敏 → 语义缓存（仅会话首轮）→ ReAct Agent → super_legal_search 工具 → Query 改写 → BM25 + 向量混合检索 → BGE 重排 → 结构化法条片段 → 带引用回答 → Redis 记忆（带 TTL）`
+
+仓库已 `git init`（首个 commit 需要你先配置 `git config user.name / user.email` 再执行）。
+
+## 2. 运行环境（最容易踩坑的地方）
+
+| 项 | 值 |
+| --- | --- |
+| **正确解释器** | conda 环境 `legal_agent` → `E:\Anaconda\envs\legal_agent\python.exe`（**Python 3.11.16**，依赖齐全） |
+| 错误解释器 | 裸 `python` 指向 Anaconda base（Python 3.14），**缺少** langchain / torch / FlagEmbedding / redis / pymupdf / rank_bm25 |
+| 控制台代码页 | **936 (GBK)**，由 `src/logging_utils.py` 在导入时重配为 UTF-8 |
+| Docker 镜像 | `python:3.10-slim`（与本地 3.11 略有差异） |
+| 依赖清单 | `requirements.txt` 是 pip freeze 全量快照；**torch 在 `requirements-torch.txt`**（必须从 CPU 源单独装） |
+
+```powershell
+conda activate legal_agent                  # 或用上面的全路径解释器
+$env:PYTHONPATH = (Get-Location).Path       # test/ 下的脚本已自带 sys.path 处理，其他场景建议设置
+$env:PYTHONIOENCODING = 'utf-8'
+```
+
+## 3. 目录结构
+
+```
+src/                     生产代码（唯一需要维护的代码目录）
+  app.py                 Streamlit UI：侧边栏历史、流式输出、记忆压缩、脱敏提示
+  agent.py               create_react_agent + Redis 记忆（带 TTL，可降级为进程内）+ AGENT_PROMPT
+  retriever.py           混合检索 + BGE 重排（惰性加载）+ 结构化法条片段
+  tools.py               对外暴露的 LangChain 工具 super_legal_search
+  config.py              LLM / Embedding / 向量库工厂与路径常量
+  db_utils.py            建库与体检：按「行首 + 连续条号」切分，写入法名/条号/章节元数据
+  semantic_cache.py      语义缓存：TTL + 版本号 + 去重覆盖 + 上限淘汰
+  logging_utils.py       统一日志出口（UTF-8 安全，LOG_LEVEL 控制级别）
+  security.py            mask_pii()：手机号 / 18 位身份证 / 银行卡 脱敏
+legal_docs/              语料：9 个 .txt 法条全文（8 个 GBK + 民法典 UTF-8），文件名即来源
+models/                  本地模型：bge-small-zh-v1.5、bge-reranker-base（用 download_models.py 下载）
+chroma_db/               向量库（gitignored）；collection legal_docs，1866 条，元数据含 law/article/article_no/chapter
+chroma_cache/            语义缓存库（gitignored）
+test/
+  audit_db.py            向量库体检：条号是否 1..N 连续、有无缺失/重复/缺元数据
+  eval_runner.py         分层评估：法律命中 / 引用有据 / 关键词 / 拒答 / 延迟
+  bench_retrieval.py     检索耗时基准（分段计时，用于验证优化效果）
+  test_memory.py         验证记忆压缩是否真的替换了历史
+  test_auth.py           验证访问口令：未输口令不渲染侧边栏、错口令拒绝、对口令放行
+  test_app_smoke.py      Streamlit 页面渲染冒烟（AppTest，无需浏览器）
+  test_retriever.py      检索链路冒烟
+  test_run.py            Agent 端到端冒烟
+download_models.py       下载本地模型（走 hf-mirror 镜像）
+rebuild_db.py            重建向量库入口
+requirements-torch.txt   torch / torchvision（CPU 源）
+requirements-dev.txt     开发依赖（pytest）
+environment.yml          conda 环境定义
+```
+
+`docs/` 下是**归档代码，不要在其基础上继续开发**；新功能一律进 `src/`。
+
+## 4. 常用命令
+
+```powershell
+streamlit run src/app.py                  # Web UI: http://localhost:8501
+python download_models.py                 # 下载 bge 向量/重排模型
+python rebuild_db.py                      # 重建向量库（约 2 分钟）
+python test/audit_db.py                   # 向量库体检（建库后必须跑）
+python test/test_retriever.py             # 只测检索链路
+python test/test_run.py                   # Agent 端到端
+python test/bench_retrieval.py            # 检索耗时基准（只测检索，不调大模型写答案）
+python test/test_memory.py                # 验证记忆压缩是否真的生效
+python test/test_auth.py                  # 验证访问口令是否拦得住
+python test/test_app_smoke.py             # Streamlit 页面渲染冒烟（--ask 会真实提问一次）
+cd test; python eval_runner.py --limit 5  # 评估（可加 --report r.json）
+docker compose up -d --build              # 容器化部署（app:8501 + redis:6379）
+```
+
+**两个硬依赖**：① Redis（多轮记忆与历史，未启动会自动降级为进程内记忆并告警）；② `models/` 下的两个 BGE 模型（缺失时 `get_embeddings()` 会给出明确报错）。
+
+## 5. 关键参数
+
+- **LLM**：`deepseek-chat`，`temperature=0.1`，`streaming=True`，`timeout=60`，`max_retries=3`（`LLM_MODEL` / `LLM_BASE_URL` 可覆盖）。
+- **检索**（`src/retriever.py`）：`BM25_K=10`（权重 0.4）+ `VECTOR_K=15`（权重 0.6）→ 原句/改写句并行召回 → **RRF 按名次融合**（`RRF_K=60`）→ **只取前 `RERANK_MAX_CANDIDATES=15` 条**送 BGE 重排 → `SCORE_THRESHOLD=0.15` → `TOP_K=5`。
+  - 为什么要截断：重排是 CPU 上逐条精读，耗时与候选数近似成正比（实测 40 条 19s、21 条 4.5s）。既然只取前 5，就没必要把整张候选表精读一遍。实测平均检索耗时 10.37s → 5.53s，端到端 P50 15.9s → 9.8s，且返回结果不变。
+  - 为什么不能直接拼接两路结果：原实现是「原句结果 + 改写句结果」首尾相接，改写句那一路排第 1 的文档名次可能还不如原句那一路排第 25 的；要按名次截断，这种排序是致命的。
+- **语义缓存**（`src/semantic_cache.py`）：命中阈值 `0.88`、判重阈值 `0.96`、TTL 30 天、上限 2000 条、版本号 `CACHE_VERSION`。**改了 Prompt / 阈值 / 模型必须改 CACHE_VERSION 或执行 clear_cache()**。
+- **记忆压缩**（`src/app.py`）：`MAX_HISTORY_MESSAGES=6` 触发，保留最近 `KEEP_RECENT_MESSAGES=4` 条，其余摘要化。
+- **Redis TTL**：`MEMORY_TTL_MINUTES` 默认 7 天。
+- **递归上限**：调用方设置 `recursion_limit: 8`。
+
+## 6. 陷阱与注意事项
+
+1. **用错解释器**：直接 `python xxx.py` 会命中 base 环境的 3.14，报 `ModuleNotFoundError: langchain`。
+2. **导入路径**：在仓库根目录执行 `python test/test_xxx.py` 时 `sys.path[0]` 是 `test/`；test 下的脚本已自行插入仓库根目录。`python -m test.xxx` **不可用**——`test` 会被标准库的 `Lib\test` 包遮蔽。
+3. **编码**：控制台是 GBK(936)，任何走 `print` 的 emoji 都会抛 `UnicodeEncodeError`。新代码请用 `src.logging_utils.get_logger`（它在导入时把 stdout 重配成 UTF-8），不要直接 print emoji。
+4. **建库切分规则不能退回全局正则**：法条边界必须是「行首 + 条号 == 上一条 + 1」。若改回 `re.split(r'(?=第X条)')`，正文里的交叉引用会被当成边界，条文腰斩并错配到被引用条号（历史上民法典第 402 条就是这样丢失的）。
+5. **改历史必须用 REMOVE_ALL_MESSAGES**：`messages` 通道是 `add_messages` reducer，`update_state` 传消息是「经过 reducer」而不是覆盖；只传一列新消息只会追加。要整段替换必须带 `RemoveMessage(id=REMOVE_ALL_MESSAGES)`。
+6. **重建向量库时不要让其他进程占用它**：Windows 上目录被占用会导致换库失败（脚本会回滚并保留旧库）。重建前请先停掉 Streamlit。
+7. **语义缓存只对会话首轮生效**：多轮追问依赖上下文，跨会话复用缓存必然给出错误答案。这个判断在 `app.py`，不要在缓存模块里放开。
+8. **一致性债**：`db_utils.py` 在写库侧仍用 `langchain_community` 的 BM25/ChatPrompt 生态（`retriever.py` 用 `langchain_classic.EnsembleRetriever`，向量库统一用 `langchain_chroma`）。改相关文件时可顺手统一，但不要为清理而大范围重构。
+9. **UI 占位控件**：`app.py` 的「深度思考 / 智能搜索」已显式 `disabled`，未接逻辑；底部显示的记忆后端来自 `agent.memory_backend`。
+10. **不要把服务裸露到公网**：应用没有内置鉴权，而背后是按量付费的 API。`APP_PASSWORD` 留空 = 不校验（仅限本机）；`docker-compose.yml` 默认只把端口绑到 `127.0.0.1`，要对外必须先设口令再 `APP_BIND=0.0.0.0`。
+11. **评估指标本身也会骗人**：
+    - 拒答判定最初用固定短语精确匹配，把「我无法为您起草」这类正确回答判成没拒答。现在用容忍间隔的正则，并且**修改判定规则后要拿历史报告做离线回归**（`eval_report_*.json` 里存着完整回答）。
+    - 检索质量以「法律命中」为主指标：同一问题常有多个正确依据，把出题人写的那个条号当唯一答案会让指标虚低。
+
+## 7. 评估与测试
+
+- `python test/audit_db.py`：**建库后必跑**。判定标准是「每部法律条号 1..N 连续、无缺失、无重复、元数据齐全」，而不是「切了多少片」。
+- `python test/eval_runner.py`：分层指标 ——
+  - 检索层 `law_hit`（主指标，评估集里的 `gold_laws` 是否出现在检索结果中）与 `article_recall`（严格口径，仅参考）；
+  - 引用层 `citation_grounding`：回答里引用的《法名》第X条能否在检索结果中找到出处，**必须同时比对法名**，否则把《劳动合同法》某条安到《社会保险法》同号条上也算「有据」；
+  - 生成层关键词命中、拒答层、端到端 P50/P90 与工具调用次数；
+  - 异常用例单独统计，**不混进分母**（原实现 continue 跳过但分母仍是 30，网络越差数字越低）。
+- **改了评估口径之后，先拿 `eval_report_*.json` 里的历史回答做离线回归**，确认新规则对旧数据的判定符合预期，再跑昂贵的全量评估。
+- 无 pytest 使用习惯：`test/` 下都是可直接运行的脚本；`requirements-dev.txt` 已带 pytest，想写单测可以自行引入。
+
+## 8. 改动指引
+
+- 改检索/重排 → `src/retriever.py`（常量在文件顶部）。
+- 改回答风格 / 引用规范 / 安全策略 → `src/agent.py` 的 `AGENT_PROMPT`。引用信息由检索层提供，提示词只要求模型「照抄」。
+- 增删语料 → 放进 `legal_docs/` 后 `python rebuild_db.py` **并必须跑** `python test/audit_db.py` 检查条号是否连续。
+- 加工具 → `src/tools.py` 用 `@tool` 定义并挂到 `agent.py` 的 tools 列表。
+- 改 UI → `src/app.py`（`@st.cache_resource` 缓存的 Agent 与 Redis 客户端在代码变更后需重启 Streamlit）。
+- 提交前自检：`python test/audit_db.py` 通过 + `python test/test_retriever.py` 能返回带《法名》+ 条号的片段。

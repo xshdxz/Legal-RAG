@@ -1,0 +1,44 @@
+version: '3.8'
+
+services:
+  # 1. Redis 服务（用于 LangGraph 记忆持久化和语义缓存）
+  redis:
+    image: redis:latest
+    container_name: legal-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    restart: always
+
+  # 2. 法律 Agent 应用服务
+  app:
+    build: .
+    container_name: legal-agent-app
+    ports:
+      # 默认只绑定到本机回环地址：这个服务没有内置鉴权，背后又是按量付费的 API，
+      # 直接映射成 0.0.0.0:8501 相当于把付费接口公开到局域网/公网。
+      # 确实需要他人访问时：在 .env 里设好 APP_PASSWORD，再用
+      #   APP_BIND=0.0.0.0 docker compose up -d
+      - "${APP_BIND:-127.0.0.1}:8501:8501"
+    depends_on:
+      - redis
+    environment:
+      # 将本地 .env 里的敏感密钥注入容器
+      - DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY}
+      - LANGCHAIN_TRACING_V2=${LANGCHAIN_TRACING_V2}
+      - LANGCHAIN_ENDPOINT=${LANGCHAIN_ENDPOINT}
+      - LANGCHAIN_API_KEY=${LANGCHAIN_API_KEY}
+      - LANGCHAIN_PROJECT=${LANGCHAIN_PROJECT}
+      - REDIS_HOST=redis
+      # 访问口令：留空则不校验（仅适合本机使用）
+      - APP_PASSWORD=${APP_PASSWORD:-}
+    volumes:
+      # 挂载本地模型、Chroma 数据库和缓存，防止每次构建都要重新写入
+      - ./models:/app/models
+      - ./chroma_db:/app/chroma_db
+      - ./chroma_cache:/app/chroma_cache
+    restart: always
+
+volumes:
+  redis-data:

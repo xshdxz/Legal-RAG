@@ -1,0 +1,16 @@
+# 本地开发环境（与仓库实际的 conda 环境一致）。
+#
+#     conda env create -f environment.yml
+#     conda activate legal_agent
+#     pip install -r requirements-torch.txt
+#     pip install -r requirements.txt
+#
+# 说明：Python 版本固定为 3.11（本机实测环境），Docker 镜像用的是 3.10-slim。
+# 依赖的精确版本固定在 requirements*.txt 里，这里只负责解释器与 pip。
+name: legal_agent
+channels:
+  - defaults
+dependencies:
+  - python=3.11
+  - pip
+  - ipykernel

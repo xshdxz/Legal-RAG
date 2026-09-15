@@ -1,0 +1,36 @@
+# 环境变量（绝对不传）
+.env
+
+# Python 缓存
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# IDE 配置
+.idea/
+.vscode/
+
+# 本地数据（绝对不传）
+chroma_db/
+chroma_cache/
+agent_memory.db
+
+# 本地模型文件（不要传，太大了）
+models/
+
+# 历史实验文件
+experiments/
+stage1_4/
+
+# 向量库重建时产生的临时/备份目录
+chroma_db.tmp/
+chroma_db.bak/
+chroma_db_olddb/
+
+# 评估报告与日志
+eval_report*.json
+*.log
+
+# 测试缓存
+.pytest_cache/

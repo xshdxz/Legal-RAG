@@ -1,0 +1,116 @@
+# ⚖️ Legal RAG Agent (法律问答智能体)
+
+![Python](https://img.shields.io/badge/Python-3.10-blue)
+![LangChain](https://img.shields.io/badge/LangChain-v1.x-green)
+![LangGraph](https://img.shields.io/badge/LangGraph-v1.x-orange)
+![Streamlit](https://img.shields.io/badge/UI-Streamlit-red)
+![Docker](https://img.shields.io/badge/Deploy-Docker-blue)
+![License](https://img.shields.io/badge/License-MIT-yellow)
+
+一个基于 **LangGraph + RAG（检索增强生成）** 技术构建的工业级法律问答系统。内置《民法典》、《劳动法》、《社会保险法》等全量核心法律知识库。具备 **多轮对话记忆、混合检索、重排序、语义缓存、引用溯源、PII脱敏及幻觉防御** 等高级能力。
+
+## 📊 核心评估指标 (Evaluation Metrics)
+
+在 **30 道黄金测试用例**（事实类 6 / 口语化 6 / 复杂推理 8 / 跨领域 4 / 拒答防御 6）上的实测结果，复现方式：`cd test && python eval_runner.py --report eval_report.json`。
+
+| 指标 | 数值 | 含义 |
+| --- | --- | --- |
+| 综合通过率 | **100% (30/30)** | 分母只算真正跑完的用例；网络异常单独统计，不再稀释准确率 |
+| 检索层法律命中率 | **96.0%** | 该题「应该用到的法律」是否出现在检索结果里（主指标，见 `eval_set.json` 的 `gold_laws`） |
+| 引用有据率 | **98.8%** | 回答里引用的《法名》第 X 条，能否在本轮检索结果中找到出处 —— 衡量有没有编造引用 |
+| 检索层条号严格命中 | 55.6% | 评估集标注的那个**具体条号**是否被检索到（口径很严，仅作参考：同一问题常有多个正确依据） |
+| 端到端延迟 P50 / P90 | **10.1s / 13.3s** | 其中检索占 4–8s（优化前 10–20s），其余为大模型生成 |
+| 平均工具调用次数 | 0.97 次 | ReAct 基本一轮检索即可作答 |
+
+分类型通过率：事实 6/6、口语化 6/6、推理 8/8、跨领域 4/4、拒答 6/6。
+
+> 关于这个 100% 的三点说明（**不要当成生产环境的准确率**）：
+> 1. 样本只有 30 条，且判分以「关键词命中 + 引用有据」为主，口径仍偏宽松；
+> 2. 旧版 README 的「96.7% / P50 2.55s」来自「命中任意一个关键词即算通过」的评分脚本，延迟也没算上检索与重排，实测无法复现；
+> 3. 评估框架本身出过两次错（拒答判定用固定短语漏检、评估会话记忆跨轮污染导致指标虚高），修好后才是现在这组数字。详见 `AGENTS.md` 第 6.11 条。
+
+## 🏗️ 系统架构 (Architecture)
+
+```mermaid
+graph TD
+    User[用户提问] --> UI[Streamlit UI]
+    UI --> PII[PII 脱敏 安全护栏]
+    PII --> Cache{语义缓存 Semantic Cache}
+    Cache -- 命中 --> UI
+    Cache -- 未命中 --> Agent[LangGraph Agent]
+    
+    Agent --> Tool[super_legal_search 工具]
+    Tool --> Rewrite[Query 改写 LLM]
+    Rewrite --> Hybrid[混合检索 EnsembleRetriever]
+    
+    Hybrid --> BM25[BM25 + Jieba 分词]
+    Hybrid --> Vector[Chroma 向量检索]
+    
+    BM25 --> Merge[合并去重 Merge]
+    Vector --> Merge
+    
+    Merge --> Rerank[Reranker 精排 BGE]
+    Rerank --> Filter[分数阈值过滤]
+    Filter --> Tool
+    
+    Tool --> Agent
+    Agent --> Memory[(Redis 记忆 & 摘要压缩)]
+    Agent --> UI
+
+## 🚀 本地运行
+
+### 1. 前置条件
+
+| 依赖 | 说明 |
+| --- | --- |
+| Python 3.11 | 仓库实测环境为 conda 环境 `legal_agent`（Docker 镜像用 3.10） |
+| 本地模型 | `models/bge-small-zh-v1.5` 与 `models/bge-reranker-base`，用 `python download_models.py` 一键下载 |
+| Redis | 多轮记忆与历史记录依赖它：`docker compose up -d redis`（默认 `localhost:6379`） |
+| DeepSeek API Key | 写入 `.env` 的 `DEEPSEEK_API_KEY`（参考 `.env.example`） |
+
+### 2. 安装与建库
+
+```bash
+conda env create -f environment.yml && conda activate legal_agent
+pip install -r requirements-torch.txt   # torch 必须从 CPU 源单独安装
+pip install -r requirements.txt
+python download_models.py               # 下载本地模型（走 hf-mirror 镜像）
+python rebuild_db.py                    # 解析 legal_docs 并重建向量库
+```
+
+### 3. 启动与验证
+
+```bash
+streamlit run src/app.py                # Web UI: http://localhost:8501
+python test/audit_db.py                 # 向量库体检：法条是否完整、条号是否连续
+python test/test_retriever.py           # 只测检索链路
+python test/test_run.py                 # Agent 端到端
+python test/bench_retrieval.py          # 检索耗时基准（分段计时，验证优化效果）
+python test/test_memory.py              # 验证记忆压缩真的替换了历史
+python test/test_app_smoke.py           # Streamlit 页面渲染冒烟（加 --ask 会真实提问一次）
+cd test && python eval_runner.py --limit 5   # 评估（分层指标）
+```
+
+### 4. 环境变量
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `DEEPSEEK_API_KEY` | 无 | 必填 |
+| `REDIS_HOST` | `localhost` | 容器内应设为 `redis` |
+| `MEMORY_TTL_MINUTES` | `10080`（7 天） | 会话记忆在 Redis 中的保留时间 |
+| `CACHE_TTL_SECONDS` | `2592000`（30 天） | 语义缓存有效期 |
+| `CACHE_VERSION` | `v2` | 改了 Prompt / 检索参数后修改它，可让旧缓存整体失效 |
+| `LOG_LEVEL` | `INFO` | 设为 `DEBUG` 可看到召回与重排的详细日志 |
+| `RERANK_MAX_CANDIDATES` | `15` | 送进重排模型的候选上限（调大更准但更慢） |
+| `APP_PASSWORD` | 空 | 访问口令，留空则不校验（**仅限本机使用**） |
+| `APP_BIND` | `127.0.0.1` | docker 发布端口绑定的地址，对外提供服务时需设为 `0.0.0.0` |
+
+### 5. 安全须知
+
+这个服务**没有内置的用户体系**，而它背后是按量付费的 DeepSeek API，所以：
+
+- **只在本机用**：保持默认即可（docker 只把 8501 绑到 `127.0.0.1`）。
+- **要给他人访问**：必须先设置 `APP_PASSWORD`，再把 `APP_BIND` 设为 `0.0.0.0`。
+  访问者需要先输对口令才能看到界面（连侧边栏的会话列表也不会提前渲染）。
+- **公网部署**：建议再套一层反向代理 + HTTPS，并考虑加请求限流，防止 API 额度被刷。
+- **隐私**：`mask_pii()` 只覆盖手机号 / 18 位身份证 / 银行卡三类，姓名、住址、案号等未做处理。
