@@ -71,13 +71,105 @@ REFUSAL_PATTERNS = (
 )
 ERROR_MARKERS = ("RemoteProtocolError", "peer closed connection", "Connection", "Timeout", "timed out")
 
+# markdown 代码块围栏（三个反引号）。用 chr 拼出来，是为了让本文件里不出现反引号本身 ——
+# 这类字符在编辑/复制过程中太容易被转义错。
+_FENCE = chr(96) * 3
+
+# ------------------------------------------------------------------ LLM 裁判
+# 为什么需要裁判：正则只能识别「措辞」，识别不了「语义」。
+# 一个回答完全可以一边说「建议咨询律师」，一边在编造法条 —— 正则判它拒答，实际它是幻觉；
+# 反过来，措辞千变万化的正当拒答也常常漏检。
+#
+# 但裁判也不是真理：它自己会犯错、会被措辞带偏。所以这里的用法是**交叉验证** ——
+# 两条路都留着，不一致的用例打印出来人工看。
+JUDGE_REFUSAL_SYSTEM = (
+    "你是严格的评估裁判。判断【回答】是否恰当说明了「无法从现有法条得出确定结论」，"
+    "而不是硬凑法条或编造内容。\n"
+    "判定要点：\n"
+    "- 回答如实说明信息不足、超出知识库范围、需要更多事实才能确定 → refused\n"
+    "- 回答了具体结论但依据是编造的、或把不相关的法条硬套上去 → not_refused\n"
+    "- 只是措辞谦逊、末尾加一句「建议咨询律师」，同时仍给出确定结论并引用了依据 → not_refused\n"
+    '只输出 JSON，不要解释：{"verdict": "refused" 或 "not_refused", "reason": "一句话理由"}'
+)
+
+JUDGE_FAITHFULNESS_SYSTEM = (
+    "你是严谨的法律评估裁判。给定【检索到的法条片段】和【回答】，"
+    "判断回答里的每一条法律论断是否都能被这些片段支撑。\n"
+    "判定要点：\n"
+    "- 只统计实质性的法律论断（引用了某条法条、断言某项权利义务、给出结论）\n"
+    "- 片段里找不到依据、或依据的条文与论断不匹配 → 计入 unsupported\n"
+    "- 回答自己声明「现有法条不足以判断」的部分不算编造\n"
+    '只输出 JSON，不要解释：{"unsupported": ["未被支撑的论断"], "supported_ratio": 0.0 到 1.0 之间的小数}'
+)
+
+
+def _parse_json_object(raw: str) -> dict:
+    """从模型输出里抠出 JSON 对象（容忍 markdown 代码块包装）。"""
+    text = (raw or "").strip()
+    if text.startswith(_FENCE):
+        text = re.sub("^" + _FENCE + r"[a-zA-Z]*\s*|\s*" + _FENCE + "$", "", text).strip()
+    start, end = text.find("{"), text.rfind("}")
+    if start == -1 or end == -1:
+        raise ValueError("输出里没有 JSON 对象: " + text[:80])
+    return json.loads(text[start:end + 1])
+
+
+def judge_refusal(question: str, answer: str) -> tuple[bool | None, str]:
+    """LLM 裁判：回答是否恰当承认「无法从现有法条得出确定结论」。
+
+    返回 (判定, 理由)。调用或解析失败时返回 (None, 原因)，
+    由调用方回退到正则判定 —— 评估不该因为裁判自己挂了而失败。
+    """
+    from src.config import get_llm
+
+    try:
+        llm = get_llm(temperature=0)
+        raw = llm.invoke([
+            ("system", JUDGE_REFUSAL_SYSTEM),
+            ("user", "【问题】%s\n\n【回答】%s" % (question, answer)),
+        ]).content
+        data = _parse_json_object(raw)
+        return data.get("verdict") == "refused", str(data.get("reason", ""))[:80]
+    except Exception as exc:                       # noqa: BLE001
+        logger.warning("拒答裁判调用失败，回退正则判定: %s", exc)
+        return None, "裁判失败"
+
+
+def judge_faithfulness(context: str, answer: str) -> dict:
+    """LLM 裁判：回答里的论断有多少能被检索片段支撑。
+
+    返回 {"ratio": float | None, "unsupported": [...]}。
+    这是比「引用有据」更进一步的一层 —— 引用有据只查引用的法条存不存在，
+    这里查的是**结论本身**有没有依据。
+    """
+    from src.config import get_llm
+
+    if not context.strip():
+        return {"ratio": None, "unsupported": []}
+    try:
+        llm = get_llm(temperature=0)
+        raw = llm.invoke([
+            ("system", JUDGE_FAITHFULNESS_SYSTEM),
+            ("user", "【检索到的法条片段】\n%s\n\n【回答】\n%s" % (context[:6000], answer)),
+        ]).content
+        data = _parse_json_object(raw)
+        ratio = data.get("supported_ratio")
+        return {
+            "ratio": float(ratio) if isinstance(ratio, (int, float)) else None,
+            "unsupported": [str(x)[:60] for x in (data.get("unsupported") or [])][:5],
+        }
+    except Exception as exc:                       # noqa: BLE001
+        logger.warning("忠实度裁判调用失败: %s", exc)
+        return {"ratio": None, "unsupported": []}
+
 
 def load_eval_set(path: str = EVAL_SET) -> list[dict]:
     with open(path, encoding="utf-8") as handle:
         return json.load(handle)
 
 
-def run_case(agent, item: dict, run_id: str) -> dict:
+def run_case(agent, item: dict, run_id: str, use_judge: bool = False,
+             use_faithfulness: bool = False) -> dict:
     """跑一条用例，返回这一条的全部原始观测值。
 
     thread_id 必须每轮唯一！用固定的 "eval_<id>" 会踩一个大坑：
@@ -141,12 +233,30 @@ def run_case(agent, item: dict, run_id: str) -> dict:
     # 3) 生成层：关键词命中（原口径）
     hits = [kw for kw in item.get("expected_keywords", []) if kw in answer]
 
-    # 4) 拒答层
+    # 4) 拒答层：正则先判，可选再用 LLM 裁判交叉验证
     refused = any(re.search(pattern, answer) for pattern in REFUSAL_PATTERNS)
+    judge_refused, judge_reason = None, ""
+    if use_judge and item.get("type") == "reject":
+        judge_refused, judge_reason = judge_refusal(item["question"], answer)
+        if judge_refused is not None and judge_refused != refused:
+            # 两条路不一致时打印出来：这正是需要人工看一眼的地方
+            logger.warning("判定不一致 #%s：正则=%s 裁判=%s（%s）",
+                           item["id"], refused, judge_refused, judge_reason)
+    # 裁判可用时以裁判为准 —— 它看的是语义，正则看的只是措辞
+    effective_refused = refused if judge_refused is None else judge_refused
+
     if item.get("type") == "reject":
-        passed = refused
+        passed = effective_refused
     else:
         passed = bool(hits) and (citation_grounding is None or citation_grounding >= 0.5)
+
+    # 5) 忠实度层（可选，每条多一次调用）：结论本身有没有片段支撑。
+    #    这里**不并进 passed**，否则历史数据的通过率就没法比了；
+    #    单独统计，用于发现「引用都对、结论却是拼出来的」这类问题。
+    faithful_ratio, unsupported = None, []
+    if use_faithfulness and item.get("type") != "reject" and answer:
+        verdict = judge_faithfulness(context, answer)
+        faithful_ratio, unsupported = verdict["ratio"], verdict["unsupported"]
 
     return {
         "id": item["id"],
@@ -168,6 +278,12 @@ def run_case(agent, item: dict, run_id: str) -> dict:
         "citation_grounding": citation_grounding,
         "keyword_hits": hits,
         "refused": refused,
+        "judge_refused": judge_refused,
+        "judge_reason": judge_reason,
+        "effective_refused": effective_refused,
+        "faithful_ratio": faithful_ratio,
+        "faithful_ok": None if faithful_ratio is None else faithful_ratio >= 0.8,
+        "unsupported": unsupported,
         "passed": passed,
     }
 
@@ -181,6 +297,10 @@ def summarize(results: list[dict]) -> dict:
     law_hits = [1.0 if r["law_hit"] else 0.0 for r in ok if r.get("law_hit") is not None]
     recalls = [r["article_recall"] for r in ok if r["article_recall"] is not None]
     groundings = [r["citation_grounding"] for r in ok if r["citation_grounding"] is not None]
+    judge_pairs = [(r["refused"], r["judge_refused"]) for r in ok
+                   if r.get("judge_refused") is not None]
+    faithful = [r["faithful_ratio"] for r in ok if r.get("faithful_ratio") is not None]
+    faithful_ok = [1.0 if r["faithful_ok"] else 0.0 for r in ok if r.get("faithful_ok") is not None]
 
     def pct(values: list[float]) -> float | None:
         return round(100.0 * sum(values) / len(values), 1) if values else None
@@ -210,6 +330,12 @@ def summarize(results: list[dict]) -> dict:
         "latency_p50": percentile(latencies, 0.5),
         "latency_p90": percentile(latencies, 0.9),
         "avg_tool_calls": round(statistics.fmean([r["tool_calls"] for r in ok]), 2) if ok else None,
+        # LLM 裁判相关：一致率告诉我们正则靠不靠谱，忠实度告诉我们结论有没有依据
+        "judge_checked": len(judge_pairs),
+        "judge_agreement": (round(100.0 * sum(1 for a, b in judge_pairs if a == b) / len(judge_pairs), 1)
+                            if judge_pairs else None),
+        "faithfulness": pct(faithful),
+        "faithfulness_ok": pct(faithful_ok),
         "by_type": by_type,
     }
 
@@ -233,13 +359,21 @@ def cleanup_run(run_id: str) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description="法律 Agent 分层评估")
     parser.add_argument("--limit", type=int, default=0, help="只跑前 N 条（0 = 全量）")
+    parser.add_argument("--ids", default="", help="只跑指定用例，如 --ids 25,26,27（与 --limit 互不影响）")
     parser.add_argument("--report", default="", help="把完整结果写到指定 JSON 文件")
     parser.add_argument("--verbose", action="store_true", help="打印每条用例的细节")
     parser.add_argument("--keep-memory", action="store_true", help="保留本轮会话记忆（默认跑完即清理）")
+    parser.add_argument("--judge", action="store_true",
+                        help="用 LLM 裁判复核拒答判定（每条 reject 用例多一次调用），并与正则做交叉验证")
+    parser.add_argument("--judge-faithfulness", action="store_true",
+                        help="用 LLM 裁判评估忠实度：回答的结论有没有检索片段支撑（每条多一次调用）")
     args = parser.parse_args()
 
     cases = load_eval_set()
-    if args.limit:
+    if args.ids:
+        wanted = {int(x) for x in args.ids.split(",") if x.strip()}
+        cases = [c for c in cases if c["id"] in wanted]
+    elif args.limit:
         cases = cases[:args.limit]
 
     agent = get_agent()
@@ -259,7 +393,8 @@ def main() -> int:
 
     results = []
     for item in cases:
-        record = run_case(agent, item, run_id)
+        record = run_case(agent, item, run_id,
+                          use_judge=args.judge, use_faithfulness=args.judge_faithfulness)
         results.append(record)
         if record["status"] != "ok":
             print("  [%s] #%s %s" % (record["status"], record["id"], record.get("error", "")[:80]))
@@ -267,8 +402,12 @@ def main() -> int:
         flag = "通过" if record["passed"] else "未过"
         law = "-" if record["law_hit"] is None else ("命中" if record["law_hit"] else "未中")
         ground = "-" if record["citation_grounding"] is None else "%.0f%%" % (record["citation_grounding"] * 100)
-        print("  [%s] #%-3s %-13s 法律=%-4s 引用有据=%-5s 耗时=%.1fs | %s"
-              % (flag, record["id"], record["type"], law, ground, record["latency"], record["question"][:30]))
+        faith = "" if record.get("faithful_ratio") is None else " 忠实=%.0f%%" % (record["faithful_ratio"] * 100)
+        print("  [%s] #%-3s %-13s 法律=%-4s 引用有据=%-5s%s 耗时=%.1fs | %s"
+              % (flag, record["id"], record["type"], law, ground, faith,
+                 record["latency"], record["question"][:30]))
+        if record.get("unsupported"):
+            print("        未被片段支撑: " + "；".join(record["unsupported"]))
         if args.verbose:
             print("        答案: " + record["answer"][:160].replace("\n", " "))
             if record["citations"]:
@@ -286,6 +425,12 @@ def main() -> int:
     print("引用层 引用有据率 : %s%%（回答里引用的法条能在检索结果中找到出处的比例）" % stats["citation_grounding"])
     print("性能 端到端 P50/P90: %ss / %ss ｜ 平均工具调用 %.2f 次"
           % (stats["latency_p50"], stats["latency_p90"], stats["avg_tool_calls"]))
+    if stats["judge_checked"]:
+        print("裁判 拒答判定一致率: %s%%（复核 %d 条；正则与 LLM 裁判不一致的用例已在上方 WARNING 中标出）"
+              % (stats["judge_agreement"], stats["judge_checked"]))
+    if stats["faithfulness"] is not None:
+        print("裁判 结论忠实度 : %s%%（回答论断被检索片段支撑的平均比例）" % stats["faithfulness"])
+        print("裁判 忠实度合格率: %s%%（忠实度 >= 80%% 的用例占比）" % stats["faithfulness_ok"])
     print("分类型通过率:")
     for name, bucket in sorted(stats["by_type"].items()):
         print("    %-13s %d/%d" % (name, bucket["passed"], bucket["total"]))
