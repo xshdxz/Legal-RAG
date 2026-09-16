@@ -34,3 +34,5 @@ eval_report*.json
 
 # 测试缓存
 .pytest_cache/
+
+docs/reports/_docker_build.log

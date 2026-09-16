@@ -1,4 +1,5 @@
-version: '3.8'
+# 注意：不再写 version 字段 —— Compose V2 已废弃它，写了每次都会警告
+# "the attribute `version` is obsolete"。
 
 services:
   # 1. Redis 服务（用于 LangGraph 记忆持久化和语义缓存）
