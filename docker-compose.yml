@@ -5,8 +5,11 @@ services:
   redis:
     image: redis:latest
     container_name: legal-redis
+    # 只绑回环地址：Redis 没有设密码，映射成 "6379:6379" 等于把它暴露到整个局域网，
+    # 同网段任何人都能连上读走全部会话记录（含提问历史）。
+    # app 容器是通过 compose 内部网络用服务名 redis 连接的，不受这里影响。
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis-data:/data
     restart: always
