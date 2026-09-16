@@ -12,9 +12,15 @@
      - 空结果题数：有多少题会因为全部低于阈值而变成「知识库未收录」
      - 平均返回条数：给模型多少噪声（条数越多、prompt 越长、越容易分散注意力）
 
+  3. **缓存要带指纹**：缓存里存的是「这批候选在被某种打分查询下的分数」。
+     RERANK_QUERY 一换，同样的候选会得到完全不同的分数分布（实测差一个数量级），
+     拿旧缓存去扫阈值必然得出错误结论 —— 而且不会报错，只会给出一张看起来合理的表。
+     所以文件里记录打分查询 / 候选上限 / 题数，对不上就自动重跑。
+
 用法：
     python test/tune_threshold.py                # 首次跑会缓存候选，约 5 分钟
     python test/tune_threshold.py --refresh      # 强制重新检索
+    RERANK_QUERY=original python test/tune_threshold.py --refresh   # 给另一种打分查询定阈值
 """
 from __future__ import annotations
 
@@ -26,7 +32,12 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from src.retriever import TOP_K, rank_candidates  # noqa: E402
+from src.retriever import (  # noqa: E402
+    RERANK_MAX_CANDIDATES,
+    RERANK_QUERY,
+    TOP_K,
+    rank_candidates,
+)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EVAL_SET = os.path.join(ROOT, "eval_set.json")
@@ -36,13 +47,42 @@ CACHE = os.path.join(ROOT, "docs", "reports", "threshold_cache.json")
 THRESHOLDS = (0.02, 0.10, 0.20, 0.30, 0.40, 0.50, 0.60, 0.70, 0.80)
 
 
+def signature(cases: list[dict]) -> dict:
+    """缓存指纹：这些参数一变，缓存里的分数就不再可比。"""
+    return {
+        "rerank_query": RERANK_QUERY,
+        "rerank_max_candidates": RERANK_MAX_CANDIDATES,
+        "top_k": TOP_K,
+        "cases": len(cases),
+    }
+
+
+def load_cache(cases: list[dict]) -> list[dict] | None:
+    """读缓存；指纹对不上就返回 None（让调用方重跑），而不是静默复用。"""
+    if not os.path.exists(CACHE):
+        return None
+    try:
+        data = json.load(open(CACHE, encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        print("缓存读取失败（将重新检索）: %s\n" % exc)
+        return None
+    if not isinstance(data, dict) or "signature" not in data:
+        print("缓存是旧格式（没有指纹），无法确认它是哪种打分查询产出的 —— 重新检索。\n")
+        return None
+    if data["signature"] != signature(cases):
+        print("缓存指纹不符，重新检索：\n  缓存 = %s\n  当前 = %s\n"
+              % (data["signature"], signature(cases)))
+        return None
+    print("复用缓存 " + CACHE + "（加 --refresh 可强制重跑）\n")
+    return data["rows"]
+
+
 def collect(cases: list[dict], refresh: bool) -> list[dict]:
     """跑（或读缓存）检索结果。"""
-    if os.path.exists(CACHE) and not refresh:
-        data = json.load(open(CACHE, encoding="utf-8"))
-        if len(data) == len(cases):
-            print("复用缓存 " + CACHE + "（加 --refresh 可强制重跑）\n")
-            return data
+    if not refresh:
+        cached = load_cache(cases)
+        if cached is not None:
+            return cached
 
     print("对 %d 道题各跑一次检索与重排（约 %d 分钟）...\n"
           % (len(cases), max(1, len(cases) * 9 // 60)))
@@ -61,8 +101,10 @@ def collect(cases: list[dict], refresh: bool) -> list[dict]:
         print("  #%-2s 候选 %2d 条，最高分 %.4f | %s"
               % (case["id"], len(ranked), ranked[0][0] if ranked else 0.0, case["question"][:28]))
     os.makedirs(os.path.dirname(CACHE), exist_ok=True)
-    json.dump(collected, open(CACHE, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
-    print("候选已缓存到 " + CACHE + "，后续调阈值可秒出结果。\n")
+    with open(CACHE, "w", encoding="utf-8") as fh:
+        json.dump({"signature": signature(cases), "rows": collected},
+                  fh, ensure_ascii=False, indent=1)
+    print("候选已缓存到 " + CACHE + "（打分查询 %s），后续调阈值可秒出结果。\n" % RERANK_QUERY)
     return collected
 
 

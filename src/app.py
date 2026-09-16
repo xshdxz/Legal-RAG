@@ -248,7 +248,12 @@ with st.sidebar:
                     st.session_state.thread_id = tid
                     st.rerun()
             with col_del:
-                if st.button("🗑️", key="del_" + tid, help="删除这段会话记忆"):
+                # 图标用 Streamlit 自带的 Material 图标，而不是 emoji：
+                # 🗑️(U+1F5D1) 在部分客户端的 emoji 字体里没有字形，实际渲染成一个「豆腐块」，
+                # 用户看到的是一个认不出的方框（旁边 💬 能正常显示，所以问题很隐蔽）。
+                # Material 图标由 Streamlit 自己提供字体，不依赖客户端环境。
+                if st.button("", icon=":material/delete:", key="del_" + tid,
+                             help="删除这段会话记忆"):
                     delete_thread(redis_client, tid)
                     if st.session_state.thread_id == tid:
                         st.session_state.thread_id = f"session_{uuid.uuid4().hex[:8]}"
