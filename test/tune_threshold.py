@@ -41,7 +41,10 @@ from src.retriever import (  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EVAL_SET = os.path.join(ROOT, "eval_set.json")
-CACHE = os.path.join(ROOT, "docs", "reports", "threshold_cache.json")
+# 缓存按打分查询分开存：一种模式一个文件。
+# 之前是共用一个 threshold_cache.json，于是「当前模式的缓存」和「某个模式的存档」
+# 会同时存在、内容还可能相同 —— 既乱又容易看错。现在文件名自带模式，一一对应。
+CACHE = os.path.join(ROOT, "docs", "reports", "threshold_cache.%s.json" % RERANK_QUERY)
 
 # 从很宽的范围扫，才能看出「从哪里开始掉」
 THRESHOLDS = (0.02, 0.10, 0.20, 0.30, 0.40, 0.50, 0.60, 0.70, 0.80)

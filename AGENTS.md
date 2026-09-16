@@ -19,7 +19,7 @@
 | **正确解释器** | conda 环境 `legal_agent` → `E:\Anaconda\envs\legal_agent\python.exe`（**Python 3.11.16**，依赖齐全） |
 | 错误解释器 | 裸 `python` 指向 Anaconda base（Python 3.14），**缺少** langchain / torch / FlagEmbedding / redis / pymupdf / rank_bm25 |
 | 控制台代码页 | **936 (GBK)**，由 `src/logging_utils.py` 在导入时重配为 UTF-8 |
-| Docker 镜像 | `python:3.10-slim`（与本地 3.11 略有差异） |
+| Docker 镜像 | `python:3.11-slim`（**必须与本地一致**：`requirements.txt` 是从 3.11 冻结的，换成 3.10 会因为 numpy / pandas / scipy / scikit-learn / onnxruntime 没有 wheel 而构建失败） |
 | 依赖清单 | `requirements.txt` 是 pip freeze 全量快照；**torch 在 `requirements-torch.txt`**（必须从 CPU 源单独装） |
 
 ```powershell
@@ -51,14 +51,18 @@ legal_docs/              语料：14 个 .txt 法条全文 + _manifest.json（�
 eval_set.json            评估集：60 题 / 覆盖 11 部法律 / 五类题型（fact 21、reasoning 15、colloquial 11、cross_domain 7、reject 6）
 models/                  本地模型：bge-small-zh-v1.5、bge-reranker-base（用 download_models.py 下载）
 chroma_db/               向量库（gitignored）；collection legal_docs，2747 条，元数据含 law/article/chapter/status
-docs/reports/            历史评估报告归档（test/ 只放脚本，不放产物）
+docs/reports/            评估报告与决策证据的归档（test/ 只放脚本，不放产物；工作缓存不进这里）
+docs/archive/            **早期实验代码与草稿**（experiments / stage1_4 / draft_questions.json），
+                        只在磁盘上留档、不进版本库；不要在其基础上继续开发
 chroma_cache/            语义缓存库（gitignored）
 test/
   audit_db.py            向量库体检：条号是否 1..N 连续、有无缺失/重复/缺元数据
   eval_runner.py         分层评估：法律命中 / 引用有据 / 关键词 / 拒答 / 延迟
   bench_retrieval.py     检索耗时基准（分段计时，用于验证优化效果）
-  tune_threshold.py      重排阈值校准（跑一次缓存候选，之后调阈值秒出结果）
-  exp_rerank_query.py    重排打分查询对比实验（改写句 / 原问题 / 两者平均）
+  tune_threshold.py      重排阈值校准（跑一次缓存候选，之后调阈值秒出结果；缓存按模式分文件）
+  compare_rerank_modes.py **离线**对照两种打分查询（读上面的缓存，秒级、不调模型，含题号一致性校验）
+  check_docker_deps.py   构建前预检：固定版本的包在目标 Python 上有没有 wheel
+  exp_rerank_query.py    重排打分查询对比实验（需要调模型，每种模式约 6 分钟；结论已定，一般不用再跑）
   verify_claims.py       把「未被支撑的论断」分成真幻觉与专业补充（消费评估报告）
   test_memory.py         验证记忆压缩是否真的替换了历史
   test_auth.py           验证访问口令：未输口令不渲染侧边栏、错口令拒绝、对口令放行
@@ -75,7 +79,10 @@ requirements-dev.txt     开发依赖（pytest）
 environment.yml          conda 环境定义
 ```
 
-`docs/` 下是**归档代码，不要在其基础上继续开发**；新功能一律进 `src/`。
+`docs/archive/` 下是**早期实验代码**（被 `.gitignore` 排除、只在磁盘留档），
+**不要在其基础上继续开发**；新功能一律进 `src/`。
+`docs/reports/` 只放两类东西：① 历史评估报告（`eval_*.json`，改评估口径时用来做离线回归）；
+② 决策证据（阈值候选缓存、对照报告）。**可随时重建的工作缓存不要提交**。
 
 ## 4. 常用命令
 
@@ -93,6 +100,7 @@ python test/test_app_smoke.py             # Streamlit 页面渲染冒烟（--ask
 cd test; python eval_runner.py --limit 5  # 评估（可加 --report r.json）
 python -m pytest                          # 单元测试（零模型依赖，秒级完成）
 python -m ruff check src test             # 静态检查
+python test/check_docker_deps.py          # 改 Dockerfile / requirements 后的构建前预检
 docker compose up -d --build              # 容器化部署（app:8501 + redis:6379）
 ```
 
@@ -231,7 +239,14 @@ docker compose up -d --build              # 容器化部署（app:8501 + redis:6
 - `python -m pytest`：**单元测试**（`test/unit/`）。只覆盖不需要模型、网络与 API Key 的纯逻辑，
    CI 里几秒钟跑完；已把踩过的坑固定成回归用例（法条切分、PII 规则顺序、RRF 排序、记忆裁剪对齐、缓存版本失效）。
 - `python test/tune_threshold.py`：**改检索阈值前先跑这个**。它只跑一次重排并把候选缓存到
-  `docs/reports/threshold_cache.json`，之后扫不同阈值是秒级的。
+  `docs/reports/threshold_cache.<打分查询>.json`（**一种模式一个文件**，之前共用一个文件时
+  容易出现「当前缓存」与「某模式存档」内容重复、看错对象），之后扫不同阈值是秒级的。
+- `python test/compare_rerank_modes.py`：**比较两种打分查询用这个**，不要重跑
+  `exp_rerank_query.py`（那要调模型、每种模式约 6 分钟）。它直接读上面两份缓存离线重算，
+  秒级出对照表；并且会先校验两组的题号是否一致 —— 题集不同比出来的差异全是题目难度。
+- `python test/check_docker_deps.py`：**改 Dockerfile 的 FROM 或动 requirements 之后跑这个**。
+  它从 Dockerfile 读出目标 Python 版本，逐个核对 `requirements.txt` 里固定版本的包有没有
+  可用 wheel，把「确定装不上」与「需要源码构建」分开报告，避免浪费一次二十分钟的构建。
 - `eval_runner.py --judge`：用 LLM 裁判复核拒答判定，并与正则**交叉验证**（实测 5 条 reject 用例一致率 100%）；
   `--judge-faithfulness` 额外评估「结论本身有没有片段支撑」（引用有据只查引用存不存在，这是更进一步的一层）。
   两者默认关闭，因为每条多一次调用。

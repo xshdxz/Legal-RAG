@@ -7,6 +7,10 @@ __pycache__/
 .venv/
 venv/
 
+# 工具缓存
+.pytest_cache/
+.ruff_cache/
+
 # IDE 配置
 .idea/
 .vscode/
@@ -19,9 +23,8 @@ agent_memory.db
 # 本地模型文件（不要传，太大了）
 models/
 
-# 历史实验文件
-experiments/
-stage1_4/
+# 归档代码（docs/archive 下保留在磁盘上，不进版本库）
+docs/archive/
 
 # 向量库重建时产生的临时/备份目录
 chroma_db.tmp/
@@ -31,8 +34,4 @@ chroma_db_olddb/
 # 评估报告与日志
 eval_report*.json
 *.log
-
-# 测试缓存
-.pytest_cache/
-
 docs/reports/_docker_build.log
