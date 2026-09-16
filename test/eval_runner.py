@@ -42,6 +42,7 @@ from langchain_core.messages import ToolMessage  # noqa: E402
 
 from src.agent import get_agent  # noqa: E402
 from src.logging_utils import get_logger  # noqa: E402
+from src.memory import delete_keys_matching, make_redis_client  # noqa: E402
 
 logger = get_logger(__name__)
 
@@ -350,16 +351,13 @@ def summarize(results: list[dict]) -> dict:
 
 
 def cleanup_run(run_id: str) -> int:
-    """删除本轮评估在 Redis 里留下的检查点（best-effort）。"""
-    try:
-        import redis
+    """删除本轮评估在 Redis 里留下的检查点（best-effort）。
 
-        client = redis.Redis(host=os.environ.get("REDIS_HOST", "localhost"),
-                             port=6379, db=0, decode_responses=True)
-        keys = list(client.scan_iter(match="*eval_%s_*" % run_id))
-        if keys:
-            client.delete(*keys)
-        return len(keys)
+    键名约定复用 src/memory.delete_keys_matching，脚本里不再自己抄一份 glob。
+    """
+    try:
+        client = make_redis_client()
+        return delete_keys_matching(client, "*eval_%s_*" % run_id)
     except Exception as exc:                                           # noqa: BLE001
         logger.warning("清理评估会话失败（可忽略）: %s", exc)
         return 0

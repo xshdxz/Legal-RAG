@@ -54,18 +54,23 @@ AGENT_PROMPT = """你是一名严谨的中国法律顾问。
 
 def _build_checkpointer():
     """优先使用 Redis 持久化记忆；连不上则降级为进程内记忆。"""
-    redis_host = os.environ.get("REDIS_HOST", "localhost")
-    redis_url = "redis://" + redis_host + ":6379/0"
+    # 连接参数统一由 src.memory 提供：之前端口写死在这里，
+    # 界面与记忆各连各的，改了 host 忘了端口就会出现两边读数不一致。
+    from src.memory import redis_connection_args, redis_url
+
+    url = redis_url()
     try:
         from langgraph.checkpoint.redis import RedisSaver
 
         saver = RedisSaver(
-            redis_url,
+            url,
+            # 连接超时/不重试：否则 Redis 连不上时要 4 秒才降级，界面卡在启动
+            connection_args=redis_connection_args(),
             # 给检查点设置过期时间：否则每轮对话都往 Redis 里堆，永不清理
             ttl={"default_ttl": MEMORY_TTL_MINUTES, "refresh_on_read": True},
         )
         saver.setup()          # 建立 LangGraph 需要的 Redis 索引
-        logger.info("记忆后端：Redis %s（会话保留 %d 分钟）", redis_url, MEMORY_TTL_MINUTES)
+        logger.info("记忆后端：Redis %s（会话保留 %d 分钟）", url, MEMORY_TTL_MINUTES)
         return saver, "redis"
     except Exception as exc:                       # noqa: BLE001 - 记忆不可用不该让应用起不来
         from langgraph.checkpoint.memory import InMemorySaver

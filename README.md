@@ -101,7 +101,7 @@ python -m pytest                        # 单元测试（不需要模型/网络�
 python -m ruff check src test           # 静态检查
 ```
 
-> 单元测试只覆盖纯逻辑（法条切分、PII 规则、RRF 排序、记忆裁剪），CI 里几秒钟跑完；
+> 单元测试只覆盖纯逻辑（法条切分、PII 规则、RRF 排序、记忆裁剪、缓存版本失效判定），CI 里几秒钟跑完；
 > 需要模型与 API Key 的检查放在 `test/` 根目录，手工执行。
 
 ### 4. 环境变量
@@ -110,6 +110,10 @@ python -m ruff check src test           # 静态检查
 | --- | --- | --- |
 | `DEEPSEEK_API_KEY` | 无 | 必填 |
 | `REDIS_HOST` | `localhost` | 容器内应设为 `redis` |
+| `REDIS_PORT` | `6379` | Redis 端口 |
+| `REDIS_DB` | `0` | Redis 库号 |
+| `REDIS_CONNECT_TIMEOUT` | `1.0` | 建连超时（秒）。Redis 掉线时靠它让页面快速失败，而不是冻住 |
+| `REDIS_SOCKET_TIMEOUT` | `5.0` | 单条 Redis 命令超时（秒） |
 | `MEMORY_TTL_MINUTES` | `10080`（7 天） | 会话记忆在 Redis 中的保留时间 |
 | `CACHE_TTL_SECONDS` | `2592000`（30 天） | 语义缓存有效期 |
 | `CACHE_VERSION` | `v2` | 改了 Prompt / 检索参数后修改它，可让旧缓存整体失效 |

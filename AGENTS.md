@@ -38,16 +38,17 @@ src/                     生产代码（唯一需要维护的代码目录）
   tools.py               对外暴露的 LangChain 工具 super_legal_search
   config.py              LLM / Embedding / 向量库工厂（从 paths 取路径，并对外重新导出）
   db_utils.py            建库与体检：按「行首 + 连续条号」切分，写入法名/条号/章节/时效元数据
-  semantic_cache.py      语义缓存：TTL + 版本号 + 去重覆盖 + 上限淘汰
+  semantic_cache.py      语义缓存：TTL + 版本号 + 去重覆盖 + 上限淘汰（判定规则在 cache_policy.py）
+  cache_policy.py        **零依赖**的缓存有效性判定（版本一致 + 未过期），便于单测
   logging_utils.py       统一日志出口（UTF-8 安全，LOG_LEVEL 控制级别）
   security.py            PII 脱敏：手机号/身份证/银行卡/邮箱/案号，返回命中类型
   paths.py               **零依赖**的路径常量（分层最底层，便于单测）
   text_utils.py          **零依赖**的中文数字与条号解析
   fusion.py              **轻依赖**的 RRF 融合（只依赖 langchain_core）
   law_names.py           **零依赖**的法名别名识别（简称 → 法名全称）
-  memory.py              历史压缩：用 REMOVE_ALL_MESSAGES 真正替换历史
+  memory.py              Redis 连接参数（唯一来源）+ 会话清理（唯一实现）+ 历史压缩（REMOVE_ALL_MESSAGES）
 legal_docs/              语料：14 个 .txt 法条全文 + _manifest.json（版本/时效清单）
-eval_set.json            评估集：60 题 / 覆盖 11 部法律 / 五类题型（fact 20、reasoning 15、colloquial 11、cross_domain 7、reject 7）
+eval_set.json            评估集：60 题 / 覆盖 11 部法律 / 五类题型（fact 21、reasoning 15、colloquial 11、cross_domain 7、reject 6）
 models/                  本地模型：bge-small-zh-v1.5、bge-reranker-base（用 download_models.py 下载）
 chroma_db/               向量库（gitignored）；collection legal_docs，2747 条，元数据含 law/article/chapter/status
 docs/reports/            历史评估报告归档（test/ 只放脚本，不放产物）
@@ -61,9 +62,9 @@ test/
   verify_claims.py       把「未被支撑的论断」分成真幻觉与专业补充（消费评估报告）
   test_memory.py         验证记忆压缩是否真的替换了历史
   test_auth.py           验证访问口令：未输口令不渲染侧边栏、错口令拒绝、对口令放行
-  test_app_smoke.py      Streamlit 页面渲染冒烟（AppTest，无需浏览器）
+  test_app_smoke.py      Streamlit 页面渲染冒烟（AppTest，无需浏览器；跑完自删测试会话）
   test_retriever.py      检索链路冒烟
-  test_run.py            Agent 端到端冒烟
+  test_run.py            Agent 端到端冒烟（跑完自删测试会话）
   unit/                  **单元测试**（零模型依赖，CI 里跑，秒级完成）
 pyproject.toml           ruff 与 pytest 配置
 .github/workflows/ci.yml CI：ruff + 语法编译 + 单元测试
@@ -135,7 +136,9 @@ docker compose up -d --build              # 容器化部署（app:8501 + redis:6
   - 为什么不能直接拼接两路结果：原实现是「原句结果 + 改写句结果」首尾相接，改写句那一路排第 1 的文档名次可能还不如原句那一路排第 25 的；要按名次截断，这种排序是致命的。
 - **语义缓存**（`src/semantic_cache.py`）：命中阈值 `0.88`、判重阈值 `0.96`、TTL 30 天、上限 2000 条、版本号 `CACHE_VERSION`。**改了 Prompt / 阈值 / 模型必须改 CACHE_VERSION 或执行 clear_cache()**。
 - **记忆压缩**（`src/app.py`）：`MAX_HISTORY_MESSAGES=6` 触发，保留最近 `KEEP_RECENT_MESSAGES=4` 条，其余摘要化。
-- **Redis TTL**：`MEMORY_TTL_MINUTES` 默认 7 天。
+- **Redis**：连接参数只在 `src/memory.py` 定义 —— `REDIS_HOST`（默认 localhost）、`REDIS_PORT`（6379）、
+  `REDIS_DB`（0）、`REDIS_CONNECT_TIMEOUT`（1.0s）、`REDIS_SOCKET_TIMEOUT`（5.0s），
+  超时与「不重试」见陷阱 15（不设会冻住页面）。会话 TTL 由 `MEMORY_TTL_MINUTES` 控制，默认 7 天。
 - **递归上限**：调用方设置 `recursion_limit: 8`。
 
 ## 6. 陷阱与注意事项
@@ -151,7 +154,7 @@ docker compose up -d --build              # 容器化部署（app:8501 + redis:6
    `paths.py / text_utils.py（零依赖）→ fusion.py / db_utils.py（langchain_core）→ config.py（langchain）→ retriever.py（模型）→ agent → app`。
    重依赖（pymupdf / chromadb / torch / FlagEmbedding）一律**在函数内部导入**。
    理由很实际：`import src.db_utils` 曾经会把 chromadb 和 torch 一起拉起来，
-   导致「切分算法」这种纯逻辑没法在 CI 里单测。现在 CI 只装 4 个包就能跑完 34 个单测。
+   导致「切分算法」这种纯逻辑没法在 CI 里单测。现在 CI 只装 4 个包就能跑完 50 个单测。
 9. **UI 占位控件**：`app.py` 的「深度思考 / 智能搜索」已显式 `disabled`，未接逻辑；底部显示的记忆后端来自 `agent.memory_backend`。
 10. **不要把服务裸露到公网**：应用没有内置鉴权，而背后是按量付费的 API。`APP_PASSWORD` 留空 = 不校验（仅限本机）；`docker-compose.yml` 默认只把端口绑到 `127.0.0.1`，要对外必须先设口令再 `APP_BIND=0.0.0.0`。
 11. **界面的历史只能有一个来源**：`app.py` 曾经同时维护 `st.session_state.messages` 和 LangGraph 检查点两份历史，
@@ -171,6 +174,31 @@ docker compose up -d --build              # 容器化部署（app:8501 + redis:6
     另外注意：追踪上传跑在**后台线程**，它不会阻塞主流程 ——
     评估慢的主因是 CPU 重排（约占一半时间），别把账算到追踪头上。
 
+14. **测试会骗人，而且会污染真实数据**：
+    - 界面历史改成「只从检查点渲染」之后 `st.session_state.messages` 就不存在了，
+      但 `test_app_smoke.py` 还在读它 —— 测试不是发现了 bug，而是**替一个已经不存在的实现作证**，
+      直到它自己 `KeyError` 崩掉才暴露。删掉/改名任何状态、函数或接口之后，**先 grep 一遍测试**。
+    - `test_run.py` / `test_app_smoke.py` 每次都新建 `thread_id` 却从不清理，
+      而应用侧边栏列出 Redis 里**所有** `checkpoint:*` 会话 —— 跑几轮测试，
+      用户真实的历史列表里就多出几条「公司不给我交社保…」，用户会以为是自己问的。
+      **测试产生的数据必须由测试自己删掉**（走 `try/finally`，失败路径也要清）。
+    - 反过来，**清理逻辑抄成多份同样是坑**：同一段 glob 曾经在 `app.py`、`test_memory.py`、
+      `eval_runner.py` 里各写一遍。改约定（例如从 `keys` 换成 `scan_iter`）时漏掉一处，
+      那一处就会安静地留下残渣。现在统一在 `src/memory.py`：
+      `delete_thread_checkpoints()`（按会话）与 `delete_keys_matching()`（按 glob），界面与各脚本共用。
+
+15. **Redis 掉线会让页面冻住近一分钟 —— 第三方库的默认值要自己设**：
+    redis-py 默认**不设任何超时**，失败还在内部反复重试。实测（连一个没人监听的端口）：
+    裸 `ping()` 要 **49.3 秒**才报错，只加 `socket_connect_timeout=0.5` 仍有 47 秒
+    （超时被内部重试放大了几十倍）；加上 `retry=Retry(NoBackoff(), 0)` 才降到 **1.0 秒**。
+    影响不是「慢一点」：界面侧边栏每轮都要 `scan_iter` 列会话，
+    Redis 一抽风这一下就把整个 Streamlit 页面冻住，用户以为程序死了。
+    现在连接参数统一在 `src/memory.py`：`redis_settings()`（host/port/db）、
+    `redis_connection_args()`（超时 + 不重试，界面与检查点共用）、`make_redis_client()`。
+    **改 Redis 相关代码时不要绕过这三个函数自己拼连接** —— 绕过就等于把默认值捡回来。
+    另外本机对「连接被拒」的 loopback 连接有约 2 秒额外延迟（裸 socket 也复现），
+    所以超时不要设得比 1 秒更小。
+
 ## 7. 评估与测试
 
 - `python test/audit_db.py`：**建库后必跑**。判定标准是「每部法律条号 1..N 连续、无缺失、无重复、元数据齐全」，而不是「切了多少片」。
@@ -181,7 +209,7 @@ docker compose up -d --build              # 容器化部署（app:8501 + redis:6
   - 异常用例单独统计，**不混进分母**（原实现 continue 跳过但分母仍是 30，网络越差数字越低）。
 - **改了评估口径之后，先拿 `eval_report_*.json` 里的历史回答做离线回归**，确认新规则对旧数据的判定符合预期，再跑昂贵的全量评估。
 - `python -m pytest`：**单元测试**（`test/unit/`）。只覆盖不需要模型、网络与 API Key 的纯逻辑，
-   CI 里几秒钟跑完；已把踩过的坑固定成回归用例（法条切分、PII 规则顺序、RRF 排序、记忆裁剪对齐）。
+   CI 里几秒钟跑完；已把踩过的坑固定成回归用例（法条切分、PII 规则顺序、RRF 排序、记忆裁剪对齐、缓存版本失效）。
 - `python test/tune_threshold.py`：**改检索阈值前先跑这个**。它只跑一次重排并把候选缓存到
   `docs/reports/threshold_cache.json`，之后扫不同阈值是秒级的。
 - `eval_runner.py --judge`：用 LLM 裁判复核拒答判定，并与正则**交叉验证**（实测 5 条 reject 用例一致率 100%）；

@@ -22,6 +22,7 @@ from functools import lru_cache
 from langchain_chroma import Chroma
 from langchain_core.documents import Document
 
+from src.cache_policy import is_fresh
 from src.config import PROJECT_ROOT, get_embeddings
 from src.logging_utils import get_logger
 
@@ -48,13 +49,12 @@ def get_cache_store() -> Chroma:
 
 
 def _is_fresh(meta: dict) -> bool:
-    """版本一致且未过期才算有效缓存。"""
-    if (meta or {}).get("cache_version") != CACHE_VERSION:
-        return False
-    created_at = float((meta or {}).get("created_at", 0) or 0)
-    if created_at <= 0:
-        return False
-    return (time.time() - created_at) < TTL_SECONDS
+    """版本一致且未过期才算有效缓存。
+
+    判定规则本身在 src/cache_policy.py（零依赖、可单测）——
+    本模块顶层要拉 chromadb 和 embedding 模型，纯逻辑放在这里就没法进 CI。
+    """
+    return is_fresh(meta, CACHE_VERSION, TTL_SECONDS)
 
 
 def get_cached_response(query: str, threshold: float = SIMILARITY_THRESHOLD) -> str | None:

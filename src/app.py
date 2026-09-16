@@ -3,7 +3,6 @@ import os
 import sys
 import uuid
 
-import redis
 import streamlit as st
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -12,7 +11,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from src.agent import get_agent
 from src.logging_utils import get_logger
-from src.memory import compress_history
+from src.memory import compress_history, delete_thread_checkpoints, make_redis_client
 from src.security import mask_pii_report
 from src.semantic_cache import get_cached_response, update_cache
 
@@ -117,8 +116,8 @@ def load_agent():
 
 @st.cache_resource
 def get_redis_client():
-    redis_host = os.environ.get("REDIS_HOST", "localhost")
-    return redis.Redis(host=redis_host, port=6379, db=0, decode_responses=True)
+    # 连接参数与检查点共用一份（src.memory），避免界面和记忆连到不同的库
+    return make_redis_client()
 
 
 agent = load_agent()
@@ -129,12 +128,13 @@ def delete_thread(redis_client, thread_id: str) -> None:
 
     原实现只能「新建会话」，没有任何删除入口，checkpoint 只增不减；
     配合 agent.py 里的 TTL 之后，这里再补上手动清理能力。
+
+    键扫描/删除的实现在 src/memory.py，界面和测试共用同一份 —— 这里只负责把
+    失败反馈到界面上（st.error 是 UI 行为，不该混进可测试的存储逻辑里）。
     """
     try:
-        keys = list(redis_client.scan_iter(match="*" + thread_id + "*"))
-        if keys:
-            redis_client.delete(*keys)
-        logger.info("已删除会话 %s（%d 个键）", thread_id, len(keys))
+        count = delete_thread_checkpoints(redis_client, thread_id)
+        logger.info("已删除会话 %s（%d 个键）", thread_id, count)
     except Exception as exc:                       # noqa: BLE001
         st.error(f"删除会话失败: {exc}")
 

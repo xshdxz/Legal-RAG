@@ -21,21 +21,26 @@ import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import redis  # noqa: E402
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage  # noqa: E402
 
 from src.agent import get_agent  # noqa: E402
-from src.memory import KEEP_RECENT_MESSAGES, compress_history  # noqa: E402
+from src.memory import (  # noqa: E402
+    KEEP_RECENT_MESSAGES,
+    compress_history,
+    delete_thread_checkpoints,
+    make_redis_client,
+)
 
 
 def cleanup(thread_id: str) -> None:
+    """清理测试会话。
+
+    复用 src/memory.py 的实现，而不是在这里再抄一份 glob ——
+    抄一份就意味着以后改约定要记得改两个地方。
+    """
     try:
-        client = redis.Redis(host=os.environ.get("REDIS_HOST", "localhost"),
-                             port=6379, db=0, decode_responses=True)
-        keys = list(client.scan_iter(match="*" + thread_id + "*"))
-        if keys:
-            client.delete(*keys)
-        print("已清理测试会话 %s（%d 个键）" % (thread_id, len(keys)))
+        client = make_redis_client()
+        print("已清理测试会话 %s（%d 个键）" % (thread_id, delete_thread_checkpoints(client, thread_id)))
     except Exception as exc:                                            # noqa: BLE001
         print("清理测试会话失败（可忽略）: %s" % exc)
 
