@@ -1,6 +1,6 @@
 # ⚖️ Legal RAG Agent (法律问答智能体)
 
-![Python](https://img.shields.io/badge/Python-3.10-blue)
+![Python](https://img.shields.io/badge/Python-3.11-blue)
 ![LangChain](https://img.shields.io/badge/LangChain-v1.x-green)
 ![LangGraph](https://img.shields.io/badge/LangGraph-v1.x-orange)
 ![Streamlit](https://img.shields.io/badge/UI-Streamlit-red)
@@ -71,7 +71,7 @@ graph TD
 
 | 依赖 | 说明 |
 | --- | --- |
-| Python 3.11 | 仓库实测环境为 conda 环境 `legal_agent`（Docker 镜像用 3.10） |
+| Python 3.11 | 仓库实测环境为 conda 环境 `legal_agent`。**Docker 镜像同样是 3.11**（必须一致，原因见下方「Docker 部署」） |
 | 本地模型 | `models/bge-small-zh-v1.5` 与 `models/bge-reranker-base`，用 `python download_models.py` 一键下载 |
 | Redis | 多轮记忆与历史记录依赖它：`docker compose up -d redis`（默认 `localhost:6379`） |
 | DeepSeek API Key | 写入 `.env` 的 `DEEPSEEK_API_KEY`（参考 `.env.example`） |
@@ -130,4 +130,41 @@ python -m ruff check src test           # 静态检查
 - **要给他人访问**：必须先设置 `APP_PASSWORD`，再把 `APP_BIND` 设为 `0.0.0.0`。
   访问者需要先输对口令才能看到界面（连侧边栏的会话列表也不会提前渲染）。
 - **公网部署**：建议再套一层反向代理 + HTTPS，并考虑加请求限流，防止 API 额度被刷。
-- **隐私**：`mask_pii()` 只覆盖手机号 / 18 位身份证 / 银行卡三类，姓名、住址、案号等未做处理。
+- **隐私**：`mask_pii()` 覆盖**手机号 / 18 位身份证号 / 银行卡号 / 邮箱 / 案号**五类，
+  姓名、住址、单位名称等**未做处理**；标注为「宁可多脱敏」，18 位统一社会信用代码也会被银行卡规则吃掉。
+
+## 🐳 Docker 部署
+
+```bash
+docker compose up -d --build        # 首次构建约 10~30 分钟（大头是 torch 与 163 个依赖）
+docker compose logs -f app          # 看到「记忆后端：Redis redis://redis:6379/0」就是成功了
+```
+
+浏览器打开 http://127.0.0.1:8501 。
+
+**构建前必读**（下面每一条都是实际踩过的坑，不是预防性建议）：
+
+- **基础镜像的 Python 版本必须与 `requirements.txt` 一致**（当前两边都是 3.11）。
+  该文件是从本机环境冻结出来的，`numpy` / `pandas` / `scipy` / `scikit-learn` / `onnxruntime`
+  都只发布了 cp311+ 的 wheel，换成 3.10 会在装依赖那一步卡死。
+  改 Dockerfile 的 `FROM` 之前先跑 `python test/check_docker_deps.py` 预检，10 秒出结果。
+- **国内需要配置镜像加速器**：在 `%USERPROFILE%\.docker\daemon.json` 的 `registry-mirrors`
+  里填可用地址并重启 Docker Desktop，否则 `FROM python:3.11-slim` 第一步就拉不下来。
+- **torch 由 Dockerfile 单独安装**（从 PyTorch 的 CPU 专用索引，约 200 MB），**不在**
+  `requirements.txt` 里 —— 这是刻意的：`requirements.txt` 一旦包含 torch，
+  `pip install -r` 会去拉几个 GB 的 CUDA 版。
+- 镜像约 **4.3 GB**。`models/`、`chroma_db/`、`chroma_cache/` 是**挂载**进容器的、不打进镜像，
+  所以容器直接用你本机已经建好的向量库；改了语料要重建的是宿主机的库。
+- 端口默认只绑 `127.0.0.1`（只有本机能访问）。要给他人用：先在 `.env` 设好 `APP_PASSWORD`，
+  再用 `APP_BIND=0.0.0.0 docker compose up -d`。
+
+**常用运维**：
+
+```bash
+docker compose ps                    # 容器状态
+docker compose logs --tail=50 app    # 最近 50 行日志
+docker compose restart app           # 只重启应用
+docker compose down                  # 停并删容器（命名卷保留，会话记录还在）
+docker compose down -v               # ⚠️ 连命名卷一起删，会话记录全部丢失
+```
+
