@@ -78,29 +78,6 @@ st.markdown("""
             box-shadow: 0 2px 10px rgba(74,108,247,0.15);
         }
 
-        /* 自定义 checkbox 为胶囊样式，模拟 DeepSeek 的深度思考/智能搜索 */
-        .pill-checkbox {
-            display: inline-block;
-            padding: 6px 16px;
-            border-radius: 20px;
-            border: 1px solid #e0e0e0;
-            background-color: #ffffff;
-            color: #333333;
-            font-size: 14px;
-            cursor: pointer;
-            transition: all 0.2s;
-            margin-right: 10px;
-        }
-        .pill-checkbox:hover {
-            border-color: #4a6cf7;
-            color: #4a6cf7;
-        }
-        .pill-checkbox.active {
-            background-color: #eef2ff;
-            border-color: #4a6cf7;
-            color: #4a6cf7;
-        }
-
         /* 隐藏默认滚动条 */
         ::-webkit-scrollbar { width: 4px; }
         ::-webkit-scrollbar-thumb { background-color: #d1d1d1; border-radius: 2px; }
@@ -299,11 +276,19 @@ def stream_agent_response(prompt: str, config: dict):
 # 5.1 模拟 DeepSeek 的胶囊按钮（⚠️ 注意：这里是用 columns 模拟，并非真正在输入框内）
 st.markdown("<div style='height: 10px;'></div>", unsafe_allow_html=True)
 col1, col2 = st.columns([1, 1])
+# UI 占位控件，这里走过两段弯路，值得记下来：
+#   ① 最初是「能点但没有任何逻辑」的复选框 —— 勾上之后开关亮了，后台行为却一个字没变，
+#      比点不动更糟：它让人以为某个能力生效了，实际只是个装饰。
+#   ② 改成 disabled 之后又走向另一个极端 —— 不生效的理由只写在 ⓘ 悬浮提示里，
+#      不悬停根本看不到，用户只会判断成「坏了」（实测被问到「为什么勾选不了」）。
+# 所以现在把「未接入」直接写进标签本身，让「点不动」这件事自带解释，
+# 并在提示里说清各自**打算怎么做**，而不只是说「没做」。
 with col1:
-    # UI 占位控件：此前是可点的复选框但没有任何逻辑，容易让人误以为真的生效
-    st.checkbox("🔮 深度思考", value=False, disabled=True, help="暂未接入（UI 占位）")
+    st.checkbox("🔮 深度思考（未接入）", value=False, disabled=True,
+                help="尚未实现，因此不可点击。计划接入推理模型：答案更严谨，但会明显更慢、更贵。")
 with col2:
-    st.checkbox("🌐 智能搜索", value=False, disabled=True, help="暂未接入（UI 占位）")
+    st.checkbox("🌐 智能搜索（未接入）", value=False, disabled=True,
+                help="尚未实现，因此不可点击。计划接入联网检索：可覆盖本地法条库（14 部）之外的内容。")
 
 # 5.2 输入框
 if prompt := st.chat_input("给 AI 法律顾问发送消息"):
