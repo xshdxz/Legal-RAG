@@ -62,8 +62,9 @@ graph TD
     Filter --> Tool
     
     Tool --> Agent
-    Agent --> Memory[(Redis 记忆 & 摘要压缩)]
+    Agent --> Memory[(Redis 记忆与摘要压缩)]
     Agent --> UI
+```
 
 ## 🚀 本地运行
 
