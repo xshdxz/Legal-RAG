@@ -32,7 +32,7 @@ $env:PYTHONIOENCODING = 'utf-8'
 
 ```
 src/                     生产代码（唯一需要维护的代码目录）
-  app.py                 Streamlit UI：侧边栏历史、流式输出、记忆压缩、脱敏提示
+  app.py                 Streamlit UI：**历史直接由检查点渲染**（不再维护 session_state 副本）、流式输出、脱敏提示
   agent.py               create_react_agent + Redis 记忆（带 TTL，可降级为进程内）+ AGENT_PROMPT
   retriever.py           混合检索 + BGE 重排（惰性加载）+ 结构化法条片段
   tools.py               对外暴露的 LangChain 工具 super_legal_search
@@ -47,6 +47,7 @@ src/                     生产代码（唯一需要维护的代码目录）
   law_names.py           **零依赖**的法名别名识别（简称 → 法名全称）
   memory.py              历史压缩：用 REMOVE_ALL_MESSAGES 真正替换历史
 legal_docs/              语料：14 个 .txt 法条全文 + _manifest.json（版本/时效清单）
+eval_set.json            评估集：60 题 / 覆盖 11 部法律 / 五类题型（fact 20、reasoning 15、colloquial 11、cross_domain 7、reject 7）
 models/                  本地模型：bge-small-zh-v1.5、bge-reranker-base（用 download_models.py 下载）
 chroma_db/               向量库（gitignored）；collection legal_docs，2747 条，元数据含 law/article/chapter/status
 docs/reports/            历史评估报告归档（test/ 只放脚本，不放产物）
@@ -115,10 +116,21 @@ docker compose up -d --build              # 容器化部署（app:8501 + redis:6
        **这个旋钮不是瓶颈，别在这里花时间。**
     2. **真正的瓶颈是重排的前 5 名排序**：正确法律 100% 都在那 15 条候选里，
        只是有时排不进前 5。要提升检索质量该动的是排序（换重排模型 / 改用原问题打分 / 提高 TOP_K），而不是阈值。
-  - **重排用哪个查询打分**（`RERANK_QUERY`，默认 `rewritten`）：实测（`test/exp_rerank_query.py`，27 题）
-    A 改写句 law_hit@5 = 26/27、正确项平均排名 1.41；B 原问题 27/27、1.52；C 两者平均 27/27、**1.22（最好）**。
-    改写是为了**召回**，拿来**排序**未必最优 —— 实测有一题用改写句打分时正确条文掉到第 6。
-    差异只来自单条用例，样本不足以改默认值，故做成开关：`RERANK_QUERY=original`（零成本）或 `both`（重排成本翻倍）。
+  - **重排用哪个查询打分**（`RERANK_QUERY`，默认 `rewritten` —— **曾经改成 original 又回退了，原因见下**）：
+    实测 `test/exp_rerank_query.py` 两组独立样本：27 题时 rewritten 26/27、original 27/27、both 27/27；
+    55 题时 rewritten 54/55、original 55/55、both 55/55。看命中率似乎该换 original，**但这是陷阱**：
+
+    ⚠️ **换打分查询 = 换一套分数标定，阈值必须重新校准**。原问题是口语化的
+    （「离婚冷静期是多久？」），与法条正文（「第一千零七十七条 自婚姻登记机关…」）字面重合度很低，
+    cross-encoder 给出的分数**整体低一个数量级** —— 同一道题实测：
+    rewritten 最高 0.667 / 中位 0.184；original 最高 0.029 / 中位 0.008。
+    而 `SCORE_THRESHOLD=0.30` 是按 rewritten 标定的，于是 original 模式下**所有片段都被阈值滤掉**，
+    检索返回空，模型只能答「知识库未收录」—— 60 题评估里「离婚冷静期」这道基础题就是这样挂掉的。
+
+    那个实验只比较了**排序**（hit@5），没比较**分数绝对值**，所以没暴露问题。
+    教训有两条：① 改任何会改变分数分布的参数，都要重新校准阈值；
+    ② 评估一个改动要看它影响的**全部**指标，而不是你盯着的那一个。
+    想启用 original/both，先在该分布上重跑 `test/tune_threshold.py` 定阈值，再跑全量评估验证。
   - 为什么要截断：重排是 CPU 上逐条精读，耗时与候选数近似成正比（实测 40 条 19s、21 条 4.5s）。既然只取前 5，就没必要把整张候选表精读一遍。实测平均检索耗时 10.37s → 5.53s，端到端 P50 15.9s → 9.8s，且返回结果不变。
   - 为什么不能直接拼接两路结果：原实现是「原句结果 + 改写句结果」首尾相接，改写句那一路排第 1 的文档名次可能还不如原句那一路排第 25 的；要按名次截断，这种排序是致命的。
 - **语义缓存**（`src/semantic_cache.py`）：命中阈值 `0.88`、判重阈值 `0.96`、TTL 30 天、上限 2000 条、版本号 `CACHE_VERSION`。**改了 Prompt / 阈值 / 模型必须改 CACHE_VERSION 或执行 clear_cache()**。
@@ -142,7 +154,11 @@ docker compose up -d --build              # 容器化部署（app:8501 + redis:6
    导致「切分算法」这种纯逻辑没法在 CI 里单测。现在 CI 只装 4 个包就能跑完 34 个单测。
 9. **UI 占位控件**：`app.py` 的「深度思考 / 智能搜索」已显式 `disabled`，未接逻辑；底部显示的记忆后端来自 `agent.memory_backend`。
 10. **不要把服务裸露到公网**：应用没有内置鉴权，而背后是按量付费的 API。`APP_PASSWORD` 留空 = 不校验（仅限本机）；`docker-compose.yml` 默认只把端口绑到 `127.0.0.1`，要对外必须先设口令再 `APP_BIND=0.0.0.0`。
-11. **评估指标本身也会骗人**：
+11. **界面的历史只能有一个来源**：`app.py` 曾经同时维护 `st.session_state.messages` 和 LangGraph 检查点两份历史，
+   记忆压缩之后两者必然分叉（后端只剩「摘要 + 最近 4 条」，界面还显示全部），
+   用户看到的和模型记得的不是同一回事。现在改为只用 `load_history()` 从检查点渲染，
+   代价是每轮多一次 Redis 读（毫秒级），换来的是两边永远一致 —— 顺带把侧边栏标题换成了首轮提问。
+12. **评估指标本身也会骗人**：
     - 拒答判定最初用固定短语精确匹配，把「我无法为您起草」这类正确回答判成没拒答。现在用容忍间隔的正则，并且**修改判定规则后要拿历史报告做离线回归**（`eval_report_*.json` 里存着完整回答）。
     - 检索质量以「法律命中」为主指标：同一问题常有多个正确依据，把出题人写的那个条号当唯一答案会让指标虚低。
 

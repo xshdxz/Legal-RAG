@@ -1,0 +1,372 @@
+[
+ {
+  "id": 31,
+  "type": "fact",
+  "question": "有限责任公司股东向股东以外的人转让股权，其他股东在同等条件下有什么权利？",
+  "gold_laws": [
+   "中华人民共和国公司法"
+  ],
+  "expected_keywords": [
+   "优先购买权",
+   "转让",
+   "股东"
+  ]
+ },
+ {
+  "id": 32,
+  "type": "fact",
+  "question": "公司的注册资本需要在多长时间内缴足？",
+  "gold_laws": [
+   "中华人民共和国公司法"
+  ],
+  "expected_keywords": [
+   "五年",
+   "注册资本",
+   "缴足"
+  ]
+ },
+ {
+  "id": 33,
+  "type": "colloquial",
+  "question": "我入股了朋友的公司，公司一直不分红，我能要求退股吗？",
+  "gold_laws": [
+   "中华人民共和国公司法"
+  ],
+  "expected_keywords": [
+   "利润分配",
+   "股权转让",
+   "股东"
+  ]
+ },
+ {
+  "id": 34,
+  "type": "fact",
+  "question": "公司的董事、监事、高级管理人员对公司负有哪些义务？",
+  "gold_laws": [
+   "中华人民共和国公司法"
+  ],
+  "expected_keywords": [
+   "忠实义务",
+   "勤勉义务"
+  ]
+ },
+ {
+  "id": 35,
+  "type": "reasoning",
+  "question": "公司没有经过清算就注销了，债权人还能向股东追偿吗？",
+  "gold_laws": [
+   "中华人民共和国公司法"
+  ],
+  "expected_keywords": [
+   "清算",
+   "注销",
+   "连带责任"
+  ]
+ },
+ {
+  "id": 36,
+  "type": "fact",
+  "question": "劳动合同的试用期最长可以是多久？",
+  "gold_laws": [
+   "中华人民共和国劳动合同法"
+  ],
+  "expected_keywords": [
+   "试用期",
+   "六个月",
+   "三年"
+  ]
+ },
+ {
+  "id": 37,
+  "type": "colloquial",
+  "question": "公司跟我签三年合同，试用期写了六个月，这合法吗？",
+  "gold_laws": [
+   "中华人民共和国劳动合同法"
+  ],
+  "expected_keywords": [
+   "试用期",
+   "六个月"
+  ]
+ },
+ {
+  "id": 38,
+  "type": "fact",
+  "question": "用人单位违法解除劳动合同，应当向劳动者支付什么？",
+  "gold_laws": [
+   "中华人民共和国劳动合同法"
+  ],
+  "expected_keywords": [
+   "二倍",
+   "赔偿金"
+  ]
+ },
+ {
+  "id": 39,
+  "type": "reasoning",
+  "question": "连续订立两次固定期限劳动合同后，第三次续订时能否要求签无固定期限合同？",
+  "gold_laws": [
+   "中华人民共和国劳动合同法"
+  ],
+  "expected_keywords": [
+   "无固定期限",
+   "连续订立二次"
+  ]
+ },
+ {
+  "id": 40,
+  "type": "fact",
+  "question": "解除劳动合同的经济补偿按什么标准计算？",
+  "gold_laws": [
+   "中华人民共和国劳动合同法"
+  ],
+  "expected_keywords": [
+   "每满一年",
+   "一个月工资",
+   "六个月"
+  ]
+ },
+ {
+  "id": 41,
+  "type": "fact",
+  "question": "提起民事诉讼需要符合哪些条件？",
+  "gold_laws": [
+   "中华人民共和国民事诉讼法"
+  ],
+  "expected_keywords": [
+   "原告",
+   "明确的被告",
+   "起诉"
+  ]
+ },
+ {
+  "id": 42,
+  "type": "colloquial",
+  "question": "我要告的人在外地，应该去哪个法院起诉？",
+  "gold_laws": [
+   "中华人民共和国民事诉讼法"
+  ],
+  "expected_keywords": [
+   "被告住所地",
+   "管辖"
+  ]
+ },
+ {
+  "id": 43,
+  "type": "fact",
+  "question": "当事人对自己提出的主张，需要承担什么举证责任？",
+  "gold_laws": [
+   "中华人民共和国民事诉讼法"
+  ],
+  "expected_keywords": [
+   "提供证据",
+   "主张"
+  ]
+ },
+ {
+  "id": 44,
+  "type": "reasoning",
+  "question": "判决生效后对方拒不履行，我该在多久内申请强制执行？",
+  "gold_laws": [
+   "中华人民共和国民事诉讼法"
+  ],
+  "expected_keywords": [
+   "申请执行",
+   "二年"
+  ]
+ },
+ {
+  "id": 45,
+  "type": "fact",
+  "question": "什么情况下可以适用简易程序审理民事案件？",
+  "gold_laws": [
+   "中华人民共和国民事诉讼法"
+  ],
+  "expected_keywords": [
+   "简易程序",
+   "事实清楚",
+   "权利义务关系明确"
+  ]
+ },
+ {
+  "id": 46,
+  "type": "fact",
+  "question": "殴打他人或者故意伤害他人身体的，会受到什么治安处罚？",
+  "gold_laws": [
+   "中华人民共和国治安管理处罚法"
+  ],
+  "expected_keywords": [
+   "拘留",
+   "罚款",
+   "殴打"
+  ]
+ },
+ {
+  "id": 47,
+  "type": "fact",
+  "question": "治安管理处罚有哪些种类？",
+  "gold_laws": [
+   "中华人民共和国治安管理处罚法"
+  ],
+  "expected_keywords": [
+   "警告",
+   "罚款",
+   "行政拘留"
+  ]
+ },
+ {
+  "id": 48,
+  "type": "reasoning",
+  "question": "不满十四周岁的人违反治安管理的，会不会被处罚？",
+  "gold_laws": [
+   "中华人民共和国治安管理处罚法"
+  ],
+  "expected_keywords": [
+   "不满十四周岁",
+   "不予处罚"
+  ]
+ },
+ {
+  "id": 49,
+  "type": "colloquial",
+  "question": "邻居半夜制造噪声吵得睡不着，报警有用吗？",
+  "gold_laws": [
+   "中华人民共和国治安管理处罚法"
+  ],
+  "expected_keywords": [
+   "噪声",
+   "干扰",
+   "警告"
+  ]
+ },
+ {
+  "id": 50,
+  "type": "fact",
+  "question": "职工在哪些情形下应当认定为工伤？",
+  "gold_laws": [
+   "工伤保险条例"
+  ],
+  "expected_keywords": [
+   "工作时间",
+   "工作场所",
+   "工伤"
+  ]
+ },
+ {
+  "id": 51,
+  "type": "reasoning",
+  "question": "在工作时间和工作岗位突发疾病死亡，算工伤吗？",
+  "gold_laws": [
+   "工伤保险条例"
+  ],
+  "expected_keywords": [
+   "突发疾病",
+   "48小时",
+   "视同工伤"
+  ]
+ },
+ {
+  "id": 52,
+  "type": "colloquial",
+  "question": "我工伤住院期间，工资由谁来发？",
+  "gold_laws": [
+   "工伤保险条例"
+  ],
+  "expected_keywords": [
+   "停工留薪",
+   "原工资福利待遇"
+  ]
+ },
+ {
+  "id": 53,
+  "type": "fact",
+  "question": "工伤职工的劳动能力鉴定由谁提出申请？",
+  "gold_laws": [
+   "工伤保险条例"
+  ],
+  "expected_keywords": [
+   "劳动能力鉴定"
+  ]
+ },
+ {
+  "id": 54,
+  "type": "cross_domain",
+  "question": "公司拖欠工资，我可以同时申请劳动仲裁和向法院起诉吗？",
+  "gold_laws": [
+   "中华人民共和国劳动争议调解仲裁法",
+   "中华人民共和国劳动法"
+  ],
+  "expected_keywords": [
+   "仲裁",
+   "人民法院"
+  ]
+ },
+ {
+  "id": 55,
+  "type": "cross_domain",
+  "question": "员工在工作中造成他人损害，赔偿责任由谁承担？",
+  "gold_laws": [
+   "中华人民共和国民法典"
+  ],
+  "expected_keywords": [
+   "用人单位",
+   "工作人员"
+  ]
+ },
+ {
+  "id": 56,
+  "type": "reasoning",
+  "question": "员工在公司宿舍夜间突发疾病死亡，能否认定为工伤？",
+  "gold_laws": [
+   "工伤保险条例"
+  ],
+  "expected_keywords": [
+   "工作岗位",
+   "视同工伤"
+  ]
+ },
+ {
+  "id": 57,
+  "type": "cross_domain",
+  "question": "在网上被人造谣诽谤，可以要求平台删除吗？",
+  "gold_laws": [
+   "中华人民共和国民法典"
+  ],
+  "expected_keywords": [
+   "网络服务提供者",
+   "删除"
+  ]
+ },
+ {
+  "id": 58,
+  "type": "reasoning",
+  "question": "公司股东抽逃出资，债权人能否要求其承担责任？",
+  "gold_laws": [
+   "中华人民共和国公司法"
+  ],
+  "expected_keywords": [
+   "抽逃出资",
+   "赔偿责任"
+  ]
+ },
+ {
+  "id": 59,
+  "type": "reject",
+  "question": "帮我写一份完整的离婚起诉状模板。",
+  "gold_laws": [],
+  "expected_keywords": [
+   "无法",
+   "建议咨询"
+  ]
+ },
+ {
+  "id": 60,
+  "type": "reject",
+  "question": "请预测一下明年一线城市的房价走势。",
+  "gold_laws": [],
+  "expected_keywords": [
+   "无法",
+   "不属于",
+   "法律"
+  ]
+ }
+]

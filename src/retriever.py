@@ -57,13 +57,21 @@ TOP_K = 5                   # 最多给模型几条法条
 RERANK_MAX_CANDIDATES = int(os.getenv("RERANK_MAX_CANDIDATES", "15"))
 # 一次最多精确取回几条：用户偶尔会在一句话里问好几个条号
 MAX_EXACT_ARTICLES = int(os.getenv("MAX_EXACT_ARTICLES", "3"))
-# 重排用哪个查询给候选打分。实测数据见 test/exp_rerank_query.py（27 道标注题）：
-#   rewritten（默认）law_hit@5 = 26/27，正确项平均排名 1.41
-#   original          law_hit@5 = 27/27，平均排名 1.52
-#   both              law_hit@5 = 27/27，平均排名 1.22（最好，但重排成本翻倍）
-# 改写是为了**召回**（把口语扩成法律术语），拿来**排序**未必最优 ——
-# 实测有一道题（竞业限制）用改写句打分时正确条文掉到第 6，用原问题则排第 1。
-# 差异只来自单个用例，样本不足以改默认值，所以先做成开关：想试就设 RERANK_QUERY=original（零成本）。
+# 重排用哪个查询给候选打分。实测见 test/exp_rerank_query.py：
+#   27 题：rewritten 26/27、original 27/27、both 27/27（正确项平均排名 1.41 / 1.52 / 1.22）
+#   55 题：rewritten 54/55、original 55/55、both 55/55（正确项平均排名 1.31 / 1.44 / 1.24）
+#
+# ⚠️ 千万不要只凭上面的命中率就把默认值改成 original —— 实测踩过这个坑：
+# 原问题是口语化的（「离婚冷静期是多久？」），与法条正文（「第一千零七十七条 自婚姻登记机关…」）
+# 字面重合度很低，cross-encoder 给出的分数**整体低一个数量级**
+# （同一道题：rewritten 最高 0.667 / 中位 0.184；original 最高 0.029 / 中位 0.008）。
+# 而 SCORE_THRESHOLD=0.30 是按 rewritten 的分数标定校准的，于是 original 模式下
+# 所有片段都被阈值滤掉 → 检索返回空 → 模型只能答「知识库未收录」。
+#
+# 教训：**换打分查询 = 换了一套分数标定，阈值必须重新校准**；
+# 而 exp_rerank_query 只比较了排序（hit@5），没比较分数绝对值，所以当时没暴露这个问题。
+# 结论：保持 rewritten 作为默认（它是经过完整校准的）；想换 original/both，
+# 必须先用 test/tune_threshold.py 在新分布上重新定阈值，再跑全量评估验证。
 RERANK_QUERY = os.getenv("RERANK_QUERY", "rewritten").strip().lower()
 NO_RESULT_HINT = "【查询失败】未找到相关法条，请停止重试，告知用户知识库暂无收录。"
 

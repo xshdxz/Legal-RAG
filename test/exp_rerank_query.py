@@ -87,6 +87,7 @@ def main() -> int:
 
     stats = {"rewritten": [], "original": [], "mean": []}
     ranks = {"rewritten": [], "original": [], "mean": []}
+    saved: list = []
     for case in cases:
         candidates, rewritten = candidates_for(engine, case["question"])
         gold = set(case["gold_laws"])
@@ -104,6 +105,7 @@ def main() -> int:
         ranked_by["mean"] = blended
 
         row = []
+        rows_for_save = {"id": case["id"], "question": case["question"], "gold_laws": case["gold_laws"]}
         for name in ("rewritten", "original", "mean"):
             ranked = ranked_by[name]
             top = ranked[:TOP_K]
@@ -114,7 +116,10 @@ def main() -> int:
             if hit_rank:
                 ranks[name].append(hit_rank)
             row.append("命中@%d" % hit_rank if hit_rank else "未进候选")
-        print("%-6s %-16s %-16s %-16s" % ("#" + str(case["id"]), *row))
+            rows_for_save[name] = {"hit": bool(hit), "rank": hit_rank,
+                                   "top5_laws": [(d.metadata or {}).get("law", "") for d in top]}
+        saved.append(rows_for_save)
+        print("%-6s %-16s %-16s %-16s" % ("#" + str(case["id"]), *row), flush=True)
 
     print("-" * 58)
     print("%-16s %12s %12s" % ("打分查询", "law_hit@5", "正确项平均排名"))
@@ -122,6 +127,17 @@ def main() -> int:
         hit_rate = 100.0 * statistics.fmean(stats[name])
         avg_rank = statistics.fmean(ranks[name]) if ranks[name] else float("nan")
         print("%-16s %11.1f%% %12.2f" % (label, hit_rate, avg_rank))
+
+    # 落盘：下次不用重跑就能查「哪个变体漏了哪一题、当时前 5 是哪些法律」
+    out_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                            "docs", "reports", "rerank_query_result.json")
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    json.dump({"summary": {name: {"hit_rate": 100.0 * statistics.fmean(stats[name]),
+                                  "avg_rank": statistics.fmean(ranks[name]) if ranks[name] else None}
+                           for name in stats},
+               "rows": saved},
+              open(out_path, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    print("\n明细已写入 " + out_path)
     return 0
 
 

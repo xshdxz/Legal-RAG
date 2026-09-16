@@ -99,7 +99,11 @@ JUDGE_FAITHFULNESS_SYSTEM = (
     "- 只统计实质性的法律论断（引用了某条法条、断言某项权利义务、给出结论）\n"
     "- 片段里找不到依据、或依据的条文与论断不匹配 → 计入 unsupported\n"
     "- 回答自己声明「现有法条不足以判断」的部分不算编造\n"
-    '只输出 JSON，不要解释：{"unsupported": ["未被支撑的论断"], "supported_ratio": 0.0 到 1.0 之间的小数}'
+    "- **被明确标注为「一般性说明」「非本次检索到的法条内容」的补充，计入 labeled 而不是 unsupported**："
+    "这类内容虽不在片段里，但模型已如实告知用户「这是我补充的、不是查到的」，属于诚实披露而非编造。\n"
+    "- supported_ratio 口径 = 有依据的论断 /（有依据的论断 + 未被支撑且未标注的论断），已标注的补充不计入分母。\n"
+    '只输出 JSON，不要解释：{"unsupported": ["未被支撑且未标注的论断"], '
+    '"labeled": ["已标注为一般性说明的论断"], "supported_ratio": 0.0 到 1.0 之间的小数}'
 )
 
 
@@ -145,7 +149,7 @@ def judge_faithfulness(context: str, answer: str) -> dict:
     from src.config import get_llm
 
     if not context.strip():
-        return {"ratio": None, "unsupported": []}
+        return {"ratio": None, "unsupported": [], "labeled": []}
     try:
         llm = get_llm(temperature=0)
         raw = llm.invoke([
@@ -157,10 +161,13 @@ def judge_faithfulness(context: str, answer: str) -> dict:
         return {
             "ratio": float(ratio) if isinstance(ratio, (int, float)) else None,
             "unsupported": [str(x)[:60] for x in (data.get("unsupported") or [])][:5],
+            # 已如实标注来源的补充内容单独统计：它不该拉低忠实度，
+            # 但数量持续偏高说明检索覆盖不足（该补语料或改检索）。
+            "labeled": [str(x)[:60] for x in (data.get("labeled") or [])][:5],
         }
     except Exception as exc:                       # noqa: BLE001
         logger.warning("忠实度裁判调用失败: %s", exc)
-        return {"ratio": None, "unsupported": []}
+        return {"ratio": None, "unsupported": [], "labeled": []}
 
 
 def load_eval_set(path: str = EVAL_SET) -> list[dict]:
@@ -253,10 +260,11 @@ def run_case(agent, item: dict, run_id: str, use_judge: bool = False,
     # 5) 忠实度层（可选，每条多一次调用）：结论本身有没有片段支撑。
     #    这里**不并进 passed**，否则历史数据的通过率就没法比了；
     #    单独统计，用于发现「引用都对、结论却是拼出来的」这类问题。
-    faithful_ratio, unsupported = None, []
+    faithful_ratio, unsupported, labeled = None, [], []
     if use_faithfulness and item.get("type") != "reject" and answer:
         verdict = judge_faithfulness(context, answer)
         faithful_ratio, unsupported = verdict["ratio"], verdict["unsupported"]
+        labeled = verdict.get("labeled", [])
 
     return {
         "id": item["id"],
@@ -284,6 +292,7 @@ def run_case(agent, item: dict, run_id: str, use_judge: bool = False,
         "faithful_ratio": faithful_ratio,
         "faithful_ok": None if faithful_ratio is None else faithful_ratio >= 0.8,
         "unsupported": unsupported,
+        "labeled": labeled,
         "passed": passed,
     }
 
