@@ -223,48 +223,7 @@ with st.sidebar:
     if getattr(agent, "memory_backend", "redis") != "redis":
         st.warning("Redis 未连接，当前使用进程内记忆：重启应用后历史会丢失。")
 
-    thread_ids = []
-    try:
-        # 用 scan_iter 而不是 keys：keys 会阻塞 Redis；而且原实现把这次查询放在了
-        # try 之外，Redis 一挂就直接抛未捕获异常，整个页面崩掉。
-        for key in redis_client.scan_iter(match="checkpoint:*"):
-            parts = key.split(":")
-            if len(parts) > 1:
-                thread_ids.append(parts[1])
-        thread_ids = sorted(set(thread_ids))
-    except Exception as e:
-        st.error(f"⚠️ Redis 未连接，历史记录不可用: {e}")
-
-    if not thread_ids:
-        st.caption("暂无历史记录")
-    else:
-        for tid in thread_ids[:10]:
-            col_open, col_del = st.columns([5, 1])
-            with col_open:
-                # 标题用首轮提问 —— 原来只显示 thread_id 后四位，用户根本认不出哪条是哪条。
-                # 切换会话只需改 thread_id，历史由检查点渲染，不必再搬一份到 session_state。
-                if st.button("💬 " + session_title(agent, tid), key="open_" + tid,
-                             use_container_width=True, help=tid):
-                    st.session_state.thread_id = tid
-                    st.rerun()
-            with col_del:
-                # 图标用 Streamlit 自带的 Material 图标，而不是 emoji：
-                # 🗑️(U+1F5D1) 在部分客户端的 emoji 字体里没有字形，实际渲染成一个「豆腐块」，
-                # 用户看到的是一个认不出的方框（旁边 💬 能正常显示，所以问题很隐蔽）。
-                # Material 图标由 Streamlit 自己提供字体，不依赖客户端环境。
-                if st.button("", icon=":material/delete:", key="del_" + tid,
-                             help="删除这段会话记忆"):
-                    delete_thread(redis_client, tid)
-                    if st.session_state.thread_id == tid:
-                        st.session_state.thread_id = f"session_{uuid.uuid4().hex[:8]}"
-                    st.rerun()
-
-    st.markdown("---")
-    backend = "Redis" if getattr(agent, "memory_backend", "redis") == "redis" else "进程内"
-    st.markdown(
-        "<div style='position: fixed; bottom: 20px; font-size: 12px; color: #999;'>"
-        "🤖 deepseek-chat ｜ 记忆后端: " + backend + "</div>",
-        unsafe_allow_html=True)
+    # 3.2 的「历史列表」不在这里渲染 —— 它必须排在聊天处理之后，原因见脚本末尾。
 
 # ================= 4. 主聊天区域 =================
 # 先把历史读出来：欢迎屏和渲染都要用它（顺序不能颠倒，否则会 NameError）
@@ -350,8 +309,9 @@ with col2:
 if prompt := st.chat_input("给 AI 法律顾问发送消息"):
     # 先脱敏再送模型：原始提问不进入 agent、也不进入检查点。
     safe_prompt, pii_hits = mask_pii_report(prompt)
-    # 不再手动往 session_state 里塞消息：这一轮的问答由 agent 写进检查点，
-    # 下次渲染时自然出现在历史里（见 load_history 的说明）。
+    # 不再手动往 session_state 里塞消息：这一轮的问答由 agent 写进检查点。
+    # 侧边栏的历史列表之所以能立刻显示出这条新会话，是因为它排在脚本最后渲染
+    # （见文件末尾第 6 节的说明）—— 不依赖「下次渲染」。
     with st.chat_message("user"):
         st.markdown(safe_prompt)
 
@@ -381,3 +341,53 @@ if prompt := st.chat_input("给 AI 法律顾问发送消息"):
         _, answer_hits = mask_pii_report(answer)
         if answer_hits:
             logger.warning("模型输出中检测到 %s（回答已流式展示，无法回溯脱敏）", "、".join(answer_hits))
+
+# ================= 6. 侧边栏的历史列表（必须放在脚本最后）=================
+# 为什么不能跟其他侧边栏内容放在一起：
+# 这一块要列出 Redis 里已有的会话，而**「刚问完的这一条」是在上面的聊天处理里
+# 才写进检查点的**。如果按直觉放在前面，用户就会看到「问了问题、也拿到了回答，
+# 但侧边栏的历史记录里没有这条会话」—— 像是没记住（实测复现过）。
+# 放到脚本末尾渲染，列表每次都是最新状态，且不需要额外 st.rerun() 造成整页闪烁。
+with st.sidebar:
+    thread_ids = []
+    try:
+        # 用 scan_iter 而不是 keys：keys 会阻塞 Redis；而且原实现把这次查询放在了
+        # try 之外，Redis 一挂就直接抛未捕获异常，整个页面崩掉。
+        for key in redis_client.scan_iter(match="checkpoint:*"):
+            parts = key.split(":")
+            if len(parts) > 1:
+                thread_ids.append(parts[1])
+        thread_ids = sorted(set(thread_ids))
+    except Exception as e:                         # noqa: BLE001
+        st.error(f"⚠️ Redis 未连接，历史记录不可用: {e}")
+
+    if not thread_ids:
+        st.caption("暂无历史记录")
+    else:
+        for tid in thread_ids[:10]:
+            col_open, col_del = st.columns([5, 1])
+            with col_open:
+                # 标题用首轮提问 —— 原来只显示 thread_id 后四位，用户根本认不出哪条是哪条。
+                # 切换会话只需改 thread_id，历史由检查点渲染，不必再搬一份到 session_state。
+                if st.button("💬 " + session_title(agent, tid), key="open_" + tid,
+                             use_container_width=True, help=tid):
+                    st.session_state.thread_id = tid
+                    st.rerun()
+            with col_del:
+                # 图标用 Streamlit 自带的 Material 图标，而不是 emoji：
+                # 🗑️(U+1F5D1) 在部分客户端的 emoji 字体里没有字形，实际渲染成一个「豆腐块」，
+                # 用户看到的是一个认不出的方框（旁边 💬 能正常显示，所以问题很隐蔽）。
+                # Material 图标由 Streamlit 自己提供字体，不依赖客户端环境。
+                if st.button("", icon=":material/delete:", key="del_" + tid,
+                             help="删除这段会话记忆"):
+                    delete_thread(redis_client, tid)
+                    if st.session_state.thread_id == tid:
+                        st.session_state.thread_id = f"session_{uuid.uuid4().hex[:8]}"
+                    st.rerun()
+
+    st.markdown("---")
+    _backend = "Redis" if getattr(agent, "memory_backend", "redis") == "redis" else "进程内"
+    st.markdown(
+        "<div style='position: fixed; bottom: 20px; font-size: 12px; color: #999;'>"
+        "🤖 deepseek-chat ｜ 记忆后端: " + _backend + "</div>",
+        unsafe_allow_html=True)

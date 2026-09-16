@@ -19,6 +19,15 @@ from streamlit.testing.v1 import AppTest  # noqa: E402
 
 from src.memory import delete_thread_checkpoints, make_redis_client  # noqa: E402
 
+# 清掉访问口令再跑。
+# 为什么必须这么做：设了 APP_PASSWORD 之后，app.py 会停在口令输入框并调用 st.stop()，
+# 后面的侧边栏与聊天输入框**根本不会渲染** —— 冒烟测试于是「什么都没找到」，
+# 而且不报错，只是一堆断言静默落空（实测：侧边栏按钮变成「(无)」、chat_input 取不到）。
+# 口令本身由 test/test_auth.py 专门验证，这里只关心主流程。
+# 放在这里而不是之后：src/config.py 会 load_dotenv() 把 .env 读进环境变量，
+# 但 load_dotenv 默认不覆盖已存在的变量，所以先占位成空串即可让口令门失效。
+os.environ["APP_PASSWORD"] = ""
+
 APP = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "app.py")
 
 
@@ -39,7 +48,7 @@ def cleanup_thread(thread_id: str | None) -> None:
         print("       清理测试会话失败（可忽略）: %s" % exc)
 
 
-def _check_answer(app) -> int:
+def _check_answer(app, thread_id: str | None) -> int:
     """检查提问后的渲染结果。抽成函数是为了让清理逻辑走 finally。"""
     if app.exception:
         print("[失败] 提问过程中抛出异常:")
@@ -63,6 +72,21 @@ def _check_answer(app) -> int:
     answer = texts[-1]
     print("[通过] 问答链路走通，渲染气泡 %d 个，回答前 200 字:" % len(bubbles))
     print("       " + answer[:200].replace("\n", " "))
+
+    # 回归用例：侧边栏的历史列表必须**已经**包含这条新会话。
+    # 曾经的 bug：历史列表渲染在聊天处理之前，而这一轮的检查点是聊天处理时才写进 Redis 的，
+    # 于是用户「问了问题、也拿到了回答，但侧边栏里没有这条会话」——看起来像没记住。
+    # 判定必须落在「侧边栏有没有这条会话」上，而不是看日志有没有写成功。
+    # 判定必须盯准**本次**的 thread_id，不能只看标题里有没有那句话 ——
+    # 冒烟测试每次都问同一句，Redis 里还留着上次跑剩的同名会话，
+    # 按标题判会「明明没出现也算通过」（假阳性）。侧边栏按钮的 help 就是 thread_id。
+    sidebar = list(app.sidebar.button)
+    if thread_id and not any(getattr(b, "help", None) == thread_id for b in sidebar):
+        print("[失败] 提问后侧边栏没有出现这条新会话（thread_id=%s）" % thread_id)
+        print("       —— 历史列表的渲染时机又跑到聊天处理之前了")
+        print("       当前侧边栏按钮: " + ", ".join("%s[%s]" % (b.label, getattr(b, "help", "")) for b in sidebar))
+        return 1
+    print("[通过] 新会话已立刻出现在侧边栏历史里（列表渲染在聊天处理之后）")
     return 0
 
 
@@ -87,6 +111,14 @@ def main() -> int:
     if not ask:
         return 0
 
+    if not app.chat_input:
+        # 不给 IndexError，直接说清可能的原因 —— 上次就是被口令门挡在这里，
+        # 报的是 "list index out of range"，看不出真正的问题。
+        print("[失败] 页面上没有找到聊天输入框。常见原因：")
+        print("       1) 访问口令门没被绕过（APP_PASSWORD 仍生效，脚本停在 st.stop()）")
+        print("       2) 页面在渲染到输入框之前就出错了")
+        return 1
+
     print("\n模拟一次真实提问（会调用 LLM，请稍候）...")
     app.chat_input[0].set_value("公司不给我交社保，我能告他吗？").run()
 
@@ -96,7 +128,7 @@ def main() -> int:
         thread_id = None
 
     try:
-        return _check_answer(app)
+        return _check_answer(app, thread_id)
     finally:
         cleanup_thread(thread_id)
 
