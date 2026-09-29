@@ -35,6 +35,7 @@ src/                     生产代码（唯一需要维护的代码目录）
   app.py                 Streamlit UI：**历史直接由检查点渲染**（不再维护 session_state 副本）、流式输出、脱敏提示
   agent.py               create_react_agent + Redis 记忆（带 TTL，可降级为进程内）+ AGENT_PROMPT
   retriever.py           混合检索 + BGE 重排（惰性加载）+ 结构化法条片段
+  rerank_profiles.py     **零依赖**的重排配置单元：打分查询 + 阈值成对定义，非法组合启动即报错
   tools.py               对外暴露的 LangChain 工具 super_legal_search
   config.py              LLM / Embedding / 向量库工厂（从 paths 取路径，并对外重新导出）
   db_utils.py            建库与体检：按「行首 + 连续条号」切分，写入法名/条号/章节/时效元数据
@@ -111,7 +112,8 @@ docker compose up -d --build              # 容器化部署（app:8501 + redis:6
 - **LLM**：`deepseek-chat`，`temperature=0.1`，`streaming=True`，`timeout=60`，`max_retries=3`（`LLM_MODEL` / `LLM_BASE_URL` 可覆盖）。
 - **检索**（`src/retriever.py`）：`BM25_K=10`（权重 0.4）+ `VECTOR_K=15`（权重 0.6）→ 原句/改写句并行召回 → **RRF 按名次融合**（`RRF_K=60`）→ **精确命中置顶** → **只取前 `RERANK_MAX_CANDIDATES=15` 条**送 BGE 重排 → `SCORE_THRESHOLD` 过滤 → `TOP_K=5`。
   - **精确命中**（`find_exact_articles`）：问题里同时出现「法名 + 条号」（支持「第402条」这种阿拉伯写法）时，直接用元数据 `law`/`article_no` 取回并置顶，**且不受阈值约束**——它是用户点名要的那一条，重排给低分也不能丢。只在两者都识别到时才触发，不影响普通提问。
-  - **`SCORE_THRESHOLD=0.30` 的依据**（`test/tune_threshold.py` 实测，27 道标注题）：
+  - **`SCORE_THRESHOLD=0.30` 的依据**（`test/tune_threshold.py` 实测，27 道标注题；
+    现与打分查询**成对**定义在 `src/rerank_profiles.py` 的 `RERANK_PROFILES` 表，改动走那张表）：
 
     | 阈值 | 空结果题数 | 法律命中率 | 平均返回条数 |
     | --- | --- | --- | --- |
@@ -125,7 +127,7 @@ docker compose up -d --build              # 容器化部署（app:8501 + redis:6
        **这个旋钮不是瓶颈，别在这里花时间。**
     2. **真正的瓶颈是重排的前 5 名排序**：正确法律 100% 都在那 15 条候选里，
        只是有时排不进前 5。要提升检索质量该动的是排序（换重排模型 / 改用原问题打分 / 提高 TOP_K），而不是阈值。
-  - **重排用哪个查询打分**（`RERANK_QUERY`，默认 `rewritten` —— **这个问题已经用对照实验结案，不要再重复实验**）：
+  - **重排用哪个查询打分**（`RERANK_QUERY`，与阈值成对定义在 `RERANK_PROFILES` 表，默认 `rewritten` —— **这个问题已经用对照实验结案，不要再重复实验**）：
 
     **结论：保持 `rewritten`。** 早先「original 命中率更高」的观察是**取样偏差**造成的：
     那次 original 跑 55 题、rewritten 只跑 27 题，**两组题不一样，本来就不能比**。
@@ -160,6 +162,12 @@ docker compose up -d --build              # 容器化部署（app:8501 + redis:6
     ⚠️ 遗留的通用教训（仍然有效）：**换打分查询 = 换一套分数标定**。
     任何会改变重排分数分布的改动，都必须重新校准 `SCORE_THRESHOLD`；
     而且**比较两组方案时，样本必须来自同一批题** —— 题集不同，「命中率」的差异可能全部来自题目难度。
+
+    这条规矩**现在由 `src/rerank_profiles.py` 在启动时强制**，不再只靠注释：
+    只换 `RERANK_QUERY`、不给重新标定的 `SCORE_THRESHOLD` → 启动直接报错；
+    两个都给或只调阈值 → 放行但打「未标定」告警；profile 名写错 → 报错并列出可用项。
+    临时实验用 `RERANK_QUERY` / `SCORE_THRESHOLD` 环境变量即可，不必改代码；
+    要转正就先 `test/tune_threshold.py` 标定，再往 `RERANK_PROFILES` 表里补条目（含依据）。
   - 为什么要截断：重排是 CPU 上逐条精读，耗时与候选数近似成正比（实测 40 条 19s、21 条 4.5s）。既然只取前 5，就没必要把整张候选表精读一遍。实测平均检索耗时 10.37s → 5.53s，端到端 P50 15.9s → 9.8s，且返回结果不变。
   - 为什么不能直接拼接两路结果：原实现是「原句结果 + 改写句结果」首尾相接，改写句那一路排第 1 的文档名次可能还不如原句那一路排第 25 的；要按名次截断，这种排序是致命的。
 - **语义缓存**（`src/semantic_cache.py`）：命中阈值 `0.88`、判重阈值 `0.96`、TTL 30 天、上限 2000 条、版本号 `CACHE_VERSION`。**改了 Prompt / 阈值 / 模型必须改 CACHE_VERSION 或执行 clear_cache()**。
@@ -273,6 +281,8 @@ docker compose up -d --build              # 容器化部署（app:8501 + redis:6
 ## 8. 改动指引
 
 - 改检索/重排 → `src/retriever.py`（常量在文件顶部）。
+  换重排打分查询 / 调 `SCORE_THRESHOLD` → `src/rerank_profiles.py` 的 `RERANK_PROFILES` 表
+  （**先用 `test/tune_threshold.py` 标定**，非法组合会被启动检查拒绝，详见 §5）。
 - 改回答风格 / 引用规范 / 安全策略 → `src/agent.py` 的 `AGENT_PROMPT`。引用信息由检索层提供，提示词只要求模型「照抄」。
 - 增删语料 → 放进 `legal_docs/` **并在 `legal_docs/_manifest.json` 补一条**（法名/版本/施行日期/status），
   然后 `python rebuild_db.py` **并必须跑** `python test/audit_db.py` 检查条号是否连续。

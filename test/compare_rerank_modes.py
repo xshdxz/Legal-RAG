@@ -36,7 +36,8 @@ MODES = (
 def load_cache(filename):
     path = os.path.join(REPORTS, filename)
     if not os.path.exists(path):
-        raise SystemExit("缺少缓存 %s，先跑 RERANK_QUERY=<模式> python test/tune_threshold.py --refresh" % path)
+        raise SystemExit("缺少缓存 %s，先跑 RERANK_QUERY=<模式> SCORE_THRESHOLD=<占位阈值> "
+                         "python test/tune_threshold.py --refresh" % path)
     data = json.load(open(path, encoding="utf-8"))
     if not isinstance(data, dict) or "signature" not in data:
         raise SystemExit("%s 是旧格式（无指纹），无法确认它属于哪种模式" % path)

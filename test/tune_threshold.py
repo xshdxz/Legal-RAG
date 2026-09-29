@@ -20,7 +20,11 @@
 用法：
     python test/tune_threshold.py                # 首次跑会缓存候选，约 5 分钟
     python test/tune_threshold.py --refresh      # 强制重新检索
-    RERANK_QUERY=original python test/tune_threshold.py --refresh   # 给另一种打分查询定阈值
+    RERANK_QUERY=original SCORE_THRESHOLD=0.02 python test/tune_threshold.py --refresh
+        # 给另一种打分查询收集候选。注意必须**同时**给 SCORE_THRESHOLD：
+        # 换打分查询 = 换一套分数标定，src/rerank_profiles.py 会拒绝「只换查询不给阈值」
+        # （那正是历史上把检索打空的组合）。收集候选这一步不看阈值，占位值即可；
+        # 标定出结果后，把新组合写进 RERANK_PROFILES 表并注明依据。
 """
 from __future__ import annotations
 

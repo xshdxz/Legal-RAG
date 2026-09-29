@@ -31,6 +31,7 @@ from src.fusion import doc_key, rrf_fuse
 from src.law_names import build_law_aliases, resolve_laws
 from src.logging_utils import get_logger
 from src.paths import RERANKER_MODEL_DIR
+from src.rerank_profiles import get_rerank_profile
 from src.text_utils import extract_article_numbers
 
 logger = get_logger(__name__)
@@ -39,17 +40,16 @@ logger = get_logger(__name__)
 BM25_K = 10                 # BM25 召回条数
 VECTOR_K = 15               # 向量召回条数
 ENSEMBLE_WEIGHTS = [0.4, 0.6]   # BM25 权重 / 向量权重
-# 重排分数阈值：低于它的片段一律不给模型（宁缺毋滥）。
-#
-# 取值依据（test/tune_threshold.py 实测，27 道标注题）：
-#   阈值 0.02~0.60 → 法律命中率恒为 96.3%，空结果题数恒为 0
-#   阈值 0.70      → 命中率掉到 88.9%，出现 2 道空结果
-#   阈值 0.80      → 命中率掉到 85.2%
-# 也就是说这个阈值在安全区内基本不起作用（重排的归一化分普遍在 0.77 以上），
-# 真正的瓶颈是重排的前 5 名排序 —— 正确法律 100% 都在这 15 条候选里，只是有时排不进前 5。
-# 取 0.30：比原来的 0.15 居中一些，距离崩溃点 0.70 仍有两倍余量，同时略减送入模型的噪声。
-# 想改这个值，先跑一遍 test/tune_threshold.py，别凭感觉调。
-SCORE_THRESHOLD = float(os.getenv("SCORE_THRESHOLD", "0.30"))
+# 重排配置（打分查询 + 分数阈值）**成对**定义在 src/rerank_profiles.py，这里只取用。
+# 为什么成对：这两个参数是耦合的 —— 换打分查询等于换一套分数标定，旧阈值立刻失效
+# （实测 original 的分数分布比 rewritten 低一个数量级，0.30 的阈值会把全部片段滤掉，
+# 检索返回空、模型答「知识库未收录」，而且不报错）。所以组合合法性由 rerank_profiles
+# 在启动时强制判定（换查询不给新阈值直接报错），阈值的标定依据也记在该表的 basis 字段。
+# 想换打分查询 / 调阈值：先跑 test/tune_threshold.py 标定，再改 RERANK_PROFILES 表；
+# 临时实验可用 RERANK_QUERY / SCORE_THRESHOLD 环境变量（会告警「未标定」）。
+_RERANK_PROFILE = get_rerank_profile()
+RERANK_QUERY = _RERANK_PROFILE.query        # 重排用哪个查询给候选打分
+SCORE_THRESHOLD = _RERANK_PROFILE.threshold  # 低于它的片段一律不给模型（宁缺毋滥）
 TOP_K = 5                   # 最多给模型几条法条
 # 送进重排模型的候选上限。重排是 CPU 上逐条精读，成本与候选数近似成正比：
 # 实测 40 条候选要 19s、21 条要 4.5s。既然最终只取前 5 条，
@@ -57,22 +57,12 @@ TOP_K = 5                   # 最多给模型几条法条
 RERANK_MAX_CANDIDATES = int(os.getenv("RERANK_MAX_CANDIDATES", "15"))
 # 一次最多精确取回几条：用户偶尔会在一句话里问好几个条号
 MAX_EXACT_ARTICLES = int(os.getenv("MAX_EXACT_ARTICLES", "3"))
-# 重排用哪个查询给候选打分。实测见 test/exp_rerank_query.py：
-#   27 题：rewritten 26/27、original 27/27、both 27/27（正确项平均排名 1.41 / 1.52 / 1.22）
-#   55 题：rewritten 54/55、original 55/55、both 55/55（正确项平均排名 1.31 / 1.44 / 1.24）
-#
-# ⚠️ 千万不要只凭上面的命中率就把默认值改成 original —— 实测踩过这个坑：
-# 原问题是口语化的（「离婚冷静期是多久？」），与法条正文（「第一千零七十七条 自婚姻登记机关…」）
-# 字面重合度很低，cross-encoder 给出的分数**整体低一个数量级**
-# （同一道题：rewritten 最高 0.667 / 中位 0.184；original 最高 0.029 / 中位 0.008）。
-# 而 SCORE_THRESHOLD=0.30 是按 rewritten 的分数标定校准的，于是 original 模式下
-# 所有片段都被阈值滤掉 → 检索返回空 → 模型只能答「知识库未收录」。
-#
-# 教训：**换打分查询 = 换了一套分数标定，阈值必须重新校准**；
-# 而 exp_rerank_query 只比较了排序（hit@5），没比较分数绝对值，所以当时没暴露这个问题。
-# 结论：保持 rewritten 作为默认（它是经过完整校准的）；想换 original/both，
-# 必须先用 test/tune_threshold.py 在新分布上重新定阈值，再跑全量评估验证。
-RERANK_QUERY = os.getenv("RERANK_QUERY", "rewritten").strip().lower()
+# 重排打分查询的选择（rewritten / original / both）已用对照实验结案：保持 rewritten。
+# 完整结论与逐题数据见 docs/reports/rerank_query_compare.md（离线可重算，别再重复实验）；
+# 简述：original 的 law_hit 略高但 MRR 更差（0.914→0.858）、可用阈值塌缩成一个点、
+# 且主指标已在天花板上（全量 60 题 law_hit 100%）；both 要付 50% 延迟换没有可测的收益。
+# ⚠️ 血泪教训仍然有效：**换打分查询 = 换一套分数标定**，阈值必须重新校准；
+# 比较两组方案时样本必须来自同一批题。这条规矩现在由 src/rerank_profiles.py 强制执行。
 NO_RESULT_HINT = "【查询失败】未找到相关法条，请停止重试，告知用户知识库暂无收录。"
 
 REWRITE_PROMPT = ChatPromptTemplate.from_messages([
@@ -221,7 +211,7 @@ def _retrieve_ranked(question: str) -> tuple[list[tuple[float, Document]], list[
         return [], exact
 
     reranker = get_reranker()
-    # 打分查询的选择见文件头 RERANK_QUERY 的说明
+    # 打分查询的选择依据见文件头说明（结案结论）与 src/rerank_profiles.py（配置表）
     query_variants = {"rewritten": [rewritten], "original": [question], "both": [rewritten, question]}
     queries = query_variants.get(RERANK_QUERY, [rewritten])
     pairs = [[query, doc.page_content] for query in queries for doc in candidates]
