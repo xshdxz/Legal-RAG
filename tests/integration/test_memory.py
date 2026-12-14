@@ -11,15 +11,17 @@
   1. 摘要 SystemMessage 出现在最前面（而不是被追加到末尾）；
   2. 保留的尾部从 HumanMessage 开始（否则会出现「孤儿 ToolMessage」，让模型接口报错）。
 
-用法：python test/test_memory.py
+用法：python tests/integration/test_memory.py
 """
 from __future__ import annotations
 
-import os
 import sys
 import uuid
+from pathlib import Path
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ROOT = str(Path(__file__).resolve().parents[2])
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage  # noqa: E402
 

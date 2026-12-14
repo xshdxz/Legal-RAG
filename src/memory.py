@@ -2,7 +2,7 @@
 
 为什么单独成一个模块：这些逻辑原本写在 app.py 里，而 app.py 一 import 就会执行
 整个 Streamlit 页面脚本，导致压缩逻辑既没法单测、也没法在脚本里复用。
-抽出来之后 test/test_memory.py 可以直接验证「压缩到底有没有真的生效」。
+抽出来之后 tests/integration/test_memory.py 可以直接验证「压缩到底有没有真的生效」。
 """
 from __future__ import annotations
 
@@ -153,7 +153,7 @@ def compress_history(agent, config: dict, messages: list,
         logger.warning("历史摘要生成失败，本轮跳过压缩: %s", exc)
         return False
 
-    # 注意：AGENT_PROMPT 不需要写进 state。create_react_agent(prompt=...) 会在每次调用
+    # 注意：AGENT_PROMPT 不需要写进 state。create_agent(system_prompt=...) 会在每次调用
     # 模型时自动把它拼在最前面，存进 state 只会让系统提示词出现两遍。
     agent.update_state(config, {"messages": [
         RemoveMessage(id=REMOVE_ALL_MESSAGES),

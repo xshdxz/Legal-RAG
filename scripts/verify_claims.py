@@ -9,7 +9,7 @@
 不需要重跑检索与生成，只花几次核查调用。
 
 用法：
-    python test/verify_claims.py docs/reports/eval_faithfulness_full.json
+    python scripts/verify_claims.py eval/baseline_60q.json
 """
 from __future__ import annotations
 

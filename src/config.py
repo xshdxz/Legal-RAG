@@ -47,7 +47,6 @@ __all__ = [
     "PROJECT_ROOT", "LEGAL_DOCS_DIR", "MODELS_DIR", "EMBEDDING_MODEL_DIR",
     "RERANKER_MODEL_DIR", "VECTOR_DB_DIR", "CACHE_DB_DIR", "COLLECTION_NAME",
     "LLM_MODEL", "LLM_BASE_URL", "get_llm", "get_embeddings", "get_vectorstore",
-    "get_retriever",
 ]
 
 LLM_MODEL = os.getenv("LLM_MODEL", "deepseek-chat")
@@ -75,7 +74,7 @@ def get_embeddings() -> HuggingFaceEmbeddings:
     """
     if not os.path.isdir(EMBEDDING_MODEL_DIR):
         raise FileNotFoundError(
-            "缺少本地向量模型：" + EMBEDDING_MODEL_DIR + "，请先执行 python download_models.py"
+            "缺少本地向量模型：" + EMBEDDING_MODEL_DIR + "，请先执行 python scripts/download_models.py"
         )
     return HuggingFaceEmbeddings(
         model_name=EMBEDDING_MODEL_DIR,
@@ -92,18 +91,3 @@ def get_vectorstore() -> Chroma:
         embedding_function=get_embeddings(),
         collection_name=COLLECTION_NAME,
     )
-
-
-def get_retriever(k: int = 5, search_type: str = "similarity"):
-    """纯向量检索器（similarity / mmr）。
-
-    注意：主链路用的是 src/retriever.py 里的混合检索 + 重排，
-    这个函数目前只被 docs/experiments 下的归档脚本使用。
-    """
-    vectorstore = get_vectorstore()
-    if search_type == "mmr":
-        return vectorstore.as_retriever(
-            search_type="mmr",
-            search_kwargs={"k": k, "fetch_k": 20, "lambda_mult": 0.5},
-        )
-    return vectorstore.as_retriever(search_type="similarity", search_kwargs={"k": k})

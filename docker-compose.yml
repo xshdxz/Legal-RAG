@@ -19,10 +19,13 @@ services:
   app:
     build: .
     container_name: legal-agent-app
+    # 注意：Chroma 向量库与语义缓存是**以目录形式挂载**的本地库，单个副本独占。
+    # 不要用 docker compose up --scale app=2：两个容器共享同一目录会导致索引冲突/
+    # 目录锁问题（Windows 上换库失败就是这个原因）。要多副本必须先外置这两类存储。
     ports:
       # 默认只绑定到本机回环地址：这个服务没有内置鉴权，背后又是按量付费的 API，
       # 直接映射成 0.0.0.0:8501 相当于把付费接口公开到局域网/公网。
-      # 确实需要他人访问时：在 .env 里设好 APP_PASSWORD，再用
+      # 若需对外提供服务，建议在外层反向代理配置鉴权与限流后，再使用
       #   APP_BIND=0.0.0.0 docker compose up -d
       - "${APP_BIND:-127.0.0.1}:8501:8501"
     depends_on:
@@ -35,8 +38,26 @@ services:
       - LANGCHAIN_API_KEY=${LANGCHAIN_API_KEY}
       - LANGCHAIN_PROJECT=${LANGCHAIN_PROJECT}
       - REDIS_HOST=redis
-      # 访问口令：留空则不校验（仅适合本机使用）
-      - APP_PASSWORD=${APP_PASSWORD:-}
+      # ⚠️ 下面四项以前漏传过，导致容器里退回 redis-py 默认值（不设超时 + 内部重试）：
+      # 实测 Redis 一挂，侧边栏那次 scan_iter 会把 Streamlit 页面冻住近 50 秒。
+      # src/memory.py 特意把参数集中定义并写明「不要绕过」，但 compose 不传就等于绕过 ——
+      # 代码层的防御必须在部署层接住，所以这里显式透传（默认值与 src/memory.py 保持一致）。
+      - REDIS_PORT=${REDIS_PORT:-6379}
+      - REDIS_DB=${REDIS_DB:-0}
+      - REDIS_CONNECT_TIMEOUT=${REDIS_CONNECT_TIMEOUT:-1.0}
+      - REDIS_SOCKET_TIMEOUT=${REDIS_SOCKET_TIMEOUT:-5.0}
+      # 会话记忆在 Redis 中的保留时长（分钟），默认 7 天
+      - MEMORY_TTL_MINUTES=${MEMORY_TTL_MINUTES:-10080}
+      # NO_PROXY：本机开代理时让 LangSmith 域名绕行（见 .env.example 与 AGENTS.md 陷阱 10）
+      - NO_PROXY=${NO_PROXY:-}
+    # 健康检查：容器「活着」不等于「可用」—— Redis 掉线时应用照常启动，
+    # 但记忆会静默降级为进程内。用 src/healthcheck.py 把这个状态暴露给编排器。
+    healthcheck:
+      test: ["CMD", "python", "src/healthcheck.py"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
     volumes:
       # 挂载本地模型、Chroma 数据库和缓存，防止每次构建都要重新写入
       - ./models:/app/models

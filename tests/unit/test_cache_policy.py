@@ -5,11 +5,11 @@
 改了 Prompt 或检索参数、版本号却没生效，或者过期条目永远命中，
 用户看到的是与当前版本无关的法律意见，而且没有任何迹象。
 
-用法：python -m pytest test/unit/test_cache_policy.py
+用法：python -m pytest tests/unit/test_cache_policy.py
 """
 from __future__ import annotations
 
-from src.cache_policy import is_fresh
+from src.cache_policy import is_compatible_query, is_fresh
 
 VERSION = "v2"
 TTL = 1000.0
@@ -73,3 +73,22 @@ def test_future_timestamp_counts_as_fresh() -> None:
 
 def test_zero_ttl_disables_cache() -> None:
     assert is_fresh(_meta(NOW), VERSION, 0, now=NOW) is False
+
+
+def test_compatible_query_allows_same_article_in_cn_and_arabic() -> None:
+    assert is_compatible_query("民法典第402条怎么规定的？", "民法典第四百零二条是什么？") is True
+
+
+def test_compatible_query_blocks_different_article_numbers() -> None:
+    """高相似度但不同条号（如第402条 vs 第403条）绝不允许串缓存。"""
+    assert is_compatible_query("民法典第402条怎么规定的？", "民法典第403条怎么规定的？") is False
+
+
+def test_compatible_query_blocks_one_sided_article_number() -> None:
+    assert is_compatible_query("民法典第402条怎么规定的？", "抵押权登记有什么规定？") is False
+
+
+def test_compatible_query_handles_multiple_articles_and_plain_queries() -> None:
+    assert is_compatible_query("公司法第1条和第2条", "公司法第一条、第二条内容") is True
+    assert is_compatible_query("公司法第1条和第2条", "公司法第1条内容") is False
+    assert is_compatible_query("公司不给我交社保怎么办？", "单位未缴社保如何维权？") is True

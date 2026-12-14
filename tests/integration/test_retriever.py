@@ -1,17 +1,19 @@
 """检索链路冒烟测试：不经过 Agent，直接验证「改写 → 召回 → 重排 → 结构化片段」。
 
 用法：
-    python test/test_retriever.py
-    python test/test_retriever.py "公司不给我交社保，我能告他吗？"
+    python tests/integration/test_retriever.py
+    python tests/integration/test_retriever.py "公司不给我交社保，我能告他吗？"
 """
 from __future__ import annotations
 
-import os
 import sys
 import time
+from pathlib import Path
 
-# 脚本自己把仓库根目录加进 sys.path，这样在仓库根目录直接 python test/xxx.py 也能跑
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+# 脚本自己把仓库根目录加进 sys.path，这样在仓库根目录直接 python tests/integration/xxx.py 也能跑
+ROOT = str(Path(__file__).resolve().parents[2])
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
 
 from src.retriever import search_and_rerank  # noqa: E402
 

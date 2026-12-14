@@ -5,30 +5,24 @@
 会话状态初始化都可能出问题）。AppTest 会把脚本真正跑一遍并暴露 exception。
 
 用法：
-    python test/test_app_smoke.py          # 只验证页面能正常渲染
-    python test/test_app_smoke.py --ask    # 额外模拟一次真实提问（会调用 LLM，约 20s）
+    python tests/integration/test_app_smoke.py          # 只验证页面能正常渲染
+    python tests/integration/test_app_smoke.py --ask    # 额外模拟一次真实提问（会调用 LLM，约 20s）
 """
 from __future__ import annotations
 
 import os
 import sys
+from pathlib import Path
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ROOT = str(Path(__file__).resolve().parents[2])
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
 
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
 from src.memory import delete_thread_checkpoints, make_redis_client  # noqa: E402
 
-# 清掉访问口令再跑。
-# 为什么必须这么做：设了 APP_PASSWORD 之后，app.py 会停在口令输入框并调用 st.stop()，
-# 后面的侧边栏与聊天输入框**根本不会渲染** —— 冒烟测试于是「什么都没找到」，
-# 而且不报错，只是一堆断言静默落空（实测：侧边栏按钮变成「(无)」、chat_input 取不到）。
-# 口令本身由 test/test_auth.py 专门验证，这里只关心主流程。
-# 放在这里而不是之后：src/config.py 会 load_dotenv() 把 .env 读进环境变量，
-# 但 load_dotenv 默认不覆盖已存在的变量，所以先占位成空串即可让口令门失效。
-os.environ["APP_PASSWORD"] = ""
-
-APP = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "app.py")
+APP = os.path.join(ROOT, "src", "app.py")
 
 
 def cleanup_thread(thread_id: str | None) -> None:
@@ -112,11 +106,7 @@ def main() -> int:
         return 0
 
     if not app.chat_input:
-        # 不给 IndexError，直接说清可能的原因 —— 上次就是被口令门挡在这里，
-        # 报的是 "list index out of range"，看不出真正的问题。
-        print("[失败] 页面上没有找到聊天输入框。常见原因：")
-        print("       1) 访问口令门没被绕过（APP_PASSWORD 仍生效，脚本停在 st.stop()）")
-        print("       2) 页面在渲染到输入框之前就出错了")
+        print("[失败] 页面上没有找到聊天输入框（页面在渲染到输入框之前可能已出错）。")
         return 1
 
     print("\n模拟一次真实提问（会调用 LLM，请稍候）...")

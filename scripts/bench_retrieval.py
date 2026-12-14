@@ -4,8 +4,8 @@
 进程内先跑一题热身，把模型加载时间排除在统计之外。
 
 用法：
-    python test/bench_retrieval.py            # 评估集前 5 题
-    python test/bench_retrieval.py --limit 8
+    python scripts/bench_retrieval.py            # 评估集前 5 题
+    python scripts/bench_retrieval.py --limit 8
 """
 from __future__ import annotations
 
@@ -18,9 +18,10 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from src.paths import EVAL_SET_PATH  # noqa: E402
 from src.retriever import retrieve_documents  # noqa: E402
 
-EVAL_SET = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "eval_set.json")
+EVAL_SET = EVAL_SET_PATH
 
 
 def main() -> int:

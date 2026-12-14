@@ -9,7 +9,7 @@
      不该靠向量相似度去猜 —— 直接用元数据取回并置顶，且不受重排阈值影响。
   4. **排序与阈值分离**。rank_candidates 只负责产出带分数的候选，
      阈值过滤放在 retrieve_documents 里。这样校准阈值时只需跑一次重排，
-     就能离线比较不同阈值的取舍（见 test/tune_threshold.py）。
+     就能离线比较不同阈值的取舍（见 scripts/tune_threshold.py）。
 """
 from __future__ import annotations
 
@@ -45,7 +45,7 @@ ENSEMBLE_WEIGHTS = [0.4, 0.6]   # BM25 权重 / 向量权重
 # （实测 original 的分数分布比 rewritten 低一个数量级，0.30 的阈值会把全部片段滤掉，
 # 检索返回空、模型答「知识库未收录」，而且不报错）。所以组合合法性由 rerank_profiles
 # 在启动时强制判定（换查询不给新阈值直接报错），阈值的标定依据也记在该表的 basis 字段。
-# 想换打分查询 / 调阈值：先跑 test/tune_threshold.py 标定，再改 RERANK_PROFILES 表；
+# 想换打分查询 / 调阈值：先跑 scripts/tune_threshold.py 标定，再改 RERANK_PROFILES 表；
 # 临时实验可用 RERANK_QUERY / SCORE_THRESHOLD 环境变量（会告警「未标定」）。
 _RERANK_PROFILE = get_rerank_profile()
 RERANK_QUERY = _RERANK_PROFILE.query        # 重排用哪个查询给候选打分
@@ -58,7 +58,7 @@ RERANK_MAX_CANDIDATES = int(os.getenv("RERANK_MAX_CANDIDATES", "15"))
 # 一次最多精确取回几条：用户偶尔会在一句话里问好几个条号
 MAX_EXACT_ARTICLES = int(os.getenv("MAX_EXACT_ARTICLES", "3"))
 # 重排打分查询的选择（rewritten / original / both）已用对照实验结案：保持 rewritten。
-# 完整结论与逐题数据见 docs/reports/rerank_query_compare.md（离线可重算，别再重复实验）；
+# 完整结案依据见 AGENTS.md 与 src/rerank_profiles.py（别再重复实验）；
 # 简述：original 的 law_hit 略高但 MRR 更差（0.914→0.858）、可用阈值塌缩成一个点、
 # 且主指标已在天花板上（全量 60 题 law_hit 100%）；both 要付 50% 延迟换没有可测的收益。
 # ⚠️ 血泪教训仍然有效：**换打分查询 = 换一套分数标定**，阈值必须重新校准；
@@ -102,7 +102,7 @@ def get_search_engine() -> SearchEngine:
     texts = payload.get("documents") or []
     metadatas = payload.get("metadatas") or []
     if not texts:
-        raise RuntimeError("向量库为空，请先执行: python rebuild_db.py")
+        raise RuntimeError("向量库为空，请先执行: python scripts/rebuild_db.py")
 
     # metadatas 必须一起传：否则 BM25 召回出来的 Document 元数据是空的，
     # 既拿不到法名/条号（引用退化成「未知来源」），也没法和向量召回的结果去重

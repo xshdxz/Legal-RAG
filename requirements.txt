@@ -1,3 +1,5 @@
+# CPU 版 PyTorch 专用源（避免默认从 PyPI 拉取数 GB 的 CUDA 版）
+--extra-index-url https://download.pytorch.org/whl/cpu
 accelerate==1.15.0
 aiohappyeyeballs==2.7.1
 aiohttp==3.14.3
@@ -111,6 +113,7 @@ pymupdf==1.28.2
 pypdf==6.18.0
 PyPika==0.51.1
 pyproject_hooks==1.2.0
+pytest==9.1.1
 python-dateutil==2.9.0.post0
 python-dotenv==1.2.3
 python-multipart==0.0.32
@@ -126,6 +129,7 @@ requests-oauthlib==2.0.0
 requests-toolbelt==1.0.0
 rich==15.0.0
 rpds-py==2026.6.3
+ruff==0.16.7
 safetensors==0.8.0
 scikit-learn==1.9.0
 scipy==1.17.1
@@ -144,6 +148,8 @@ threadpoolctl==3.6.0
 tiktoken==0.14.0
 tokenizers==0.23.2
 toml==0.10.2
+torch==2.14.0+cpu
+torchvision==0.29.0+cpu
 tqdm==4.70.0
 transformers==5.16.1
 truststore==0.10.4

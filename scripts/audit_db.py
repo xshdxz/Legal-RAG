@@ -4,7 +4,7 @@
 有没有重复条号、有没有缺失元数据。
 
 用法：
-    python test/audit_db.py
+    python scripts/audit_db.py
 """
 from __future__ import annotations
 

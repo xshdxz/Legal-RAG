@@ -383,7 +383,7 @@ def rebuild_database(docs_dir: str | None = None, db_dir: str | None = None) -> 
 def audit_database(db_dir: str | None = None) -> dict[str, Any]:
     """审计向量库：逐法检查条号是否 1..N 连续、是否有重复或缺失元数据。
 
-    这是判断「建库是否真的正确」的唯一可信手段，可用 test/audit_db.py 直接运行。
+    这是判断「建库是否真的正确」的唯一可信手段，可用 scripts/audit_db.py 直接运行。
     """
     # 局部导入：审计同样要向量库与模型，但那是运行期才需要的东西
     from langchain_chroma import Chroma

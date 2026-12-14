@@ -4,8 +4,8 @@
 [tool.ruff]
 line-length = 120
 target-version = "py311"
-# 归档学习代码、数据与模型目录不参与检查
-exclude = ["docs", "models", "chroma_db", "chroma_cache", "legal_docs"]
+# 数据、模型与评估报告目录不参与检查
+exclude = ["models", "chroma_db", "chroma_cache", "legal_docs", "eval"]
 
 [tool.ruff.lint]
 # E/W=pycodestyle, F=pyflakes, I=isort, B=bugbear, UP=pyupgrade
@@ -18,6 +18,6 @@ ignore = [
 
 [tool.pytest.ini_options]
 # 只跑不需要模型、网络与 API Key 的单元测试 —— 这样 CI 才能几秒钟跑完
-testpaths = ["test/unit"]
+testpaths = ["tests/unit"]
 pythonpath = ["."]
 addopts = "-q"

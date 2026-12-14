@@ -6,13 +6,12 @@
   新克隆的仓库没有模型就直接启动失败。原仓库没有任何说明或脚本，属于「上手即卡住」。
 
 用法：
-    python download_models.py                 # 默认走 hf-mirror 国内镜像
-    HF_ENDPOINT=https://huggingface.co python download_models.py
+    python scripts/download_models.py                 # 默认走 hf-mirror 国内镜像
+    HF_ENDPOINT=https://huggingface.co python scripts/download_models.py
 """
 from __future__ import annotations
 
 import os
-import sys
 
 # 必须在 import huggingface_hub 之前设置，否则镜像不生效
 os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
@@ -22,7 +21,7 @@ MODELS = {
     "bge-small-zh-v1.5": "BAAI/bge-small-zh-v1.5",
     "bge-reranker-base": "BAAI/bge-reranker-base",
 }
-PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def main() -> int:

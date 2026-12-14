@@ -1,8 +1,0 @@
-# 开发/测试专用依赖（生产镜像不需要）。
-#     pip install -r requirements-dev.txt
-#
-# 注意：日常只想跑单元测试的话，用不着装 requirements.txt 里那套重依赖 ——
-# 单个测试只依赖 pytest + langchain-core + langgraph，CI 就是这么装的（见 .github/workflows/ci.yml）。
--r requirements.txt
-pytest==9.1.1
-ruff==0.16.7

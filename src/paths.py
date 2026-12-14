@@ -22,6 +22,8 @@ EMBEDDING_MODEL_DIR = os.path.join(MODELS_DIR, "bge-small-zh-v1.5")
 RERANKER_MODEL_DIR = os.path.join(MODELS_DIR, "bge-reranker-base")
 VECTOR_DB_DIR = os.path.join(PROJECT_ROOT, "chroma_db")
 CACHE_DB_DIR = os.path.join(PROJECT_ROOT, "chroma_cache")
+EVAL_DIR = os.path.join(PROJECT_ROOT, "eval")
+EVAL_SET_PATH = os.path.join(EVAL_DIR, "eval_set.json")
 
 # 向量库集合名：建库与检索必须一致，所以只在这里定义一次
 COLLECTION_NAME = "legal_docs"

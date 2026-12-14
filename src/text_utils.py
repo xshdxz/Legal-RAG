@@ -6,7 +6,7 @@
 
 抽出来之后有两个好处：
   1. retriever 不必为了一次条号转换去拖 PDF 依赖；
-  2. test/unit/ 下的单测可以零依赖运行，于是能放进 CI（CI 里装不起也跑不动模型）。
+  2. tests/unit/ 下的单测可以零依赖运行，于是能放进 CI（CI 里装不起也跑不动模型）。
 """
 from __future__ import annotations
 

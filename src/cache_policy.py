@@ -5,11 +5,13 @@
 这种纯逻辑在 CI 里根本测不了（CI 刻意不装 chromadb / torch）。
 可它恰恰是最不能写错的一段：判定错了 → 改了 Prompt 却还在返回旧答案，
 或者过期条目永远命中，用户拿到的是与当前版本无关、甚至互相矛盾的法律意见。
-抽出来之后 test/unit/test_cache_policy.py 可以零依赖地覆盖各种边界。
+抽出来之后 tests/unit/test_cache_policy.py 可以零依赖地覆盖各种边界。
 """
 from __future__ import annotations
 
 import time
+
+from src.text_utils import extract_article_numbers
 
 
 def is_fresh(meta: dict | None, version: str, ttl_seconds: float,
@@ -35,3 +37,17 @@ def is_fresh(meta: dict | None, version: str, ttl_seconds: float,
         return False
     current = time.time() if now is None else now
     return (current - created_at) < ttl_seconds
+
+
+def is_compatible_query(query: str, cached_query: str) -> bool:
+    """两个问题是否允许复用/覆盖同一条缓存（防跨条号串缓存）。
+
+    实测 BGE 向量下「民法典第402条怎么规定的？」与「民法典第403条怎么规定的？」
+    余弦相似度高达 0.9645，纯向量阈值挡不住。只要任一问题点名了具体条号，
+    就要求两侧抽取到的条号集合完全一致。
+    """
+    q_nums = set(extract_article_numbers(query or ""))
+    c_nums = set(extract_article_numbers(cached_query or ""))
+    if q_nums or c_nums:
+        return q_nums == c_nums
+    return True

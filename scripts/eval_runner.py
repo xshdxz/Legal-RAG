@@ -21,9 +21,9 @@
      网络越差「准确率」越低，数字根本没有可比性。
 
 用法：
-    python test/eval_runner.py                    # 全量 30 条
-    python test/eval_runner.py --limit 5          # 先跑 5 条冒烟
-    python test/eval_runner.py --report r.json    # 额外输出 JSON 报告
+    python scripts/eval_runner.py                    # 全量评估
+    python scripts/eval_runner.py --limit 5          # 先跑 5 条冒烟
+    python scripts/eval_runner.py --report r.json    # 额外输出 JSON 报告
 """
 from __future__ import annotations
 
@@ -43,10 +43,11 @@ from langchain_core.messages import ToolMessage  # noqa: E402
 from src.agent import get_agent  # noqa: E402
 from src.logging_utils import get_logger  # noqa: E402
 from src.memory import delete_keys_matching, make_redis_client  # noqa: E402
+from src.paths import EVAL_SET_PATH  # noqa: E402
 
 logger = get_logger(__name__)
 
-EVAL_SET = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "eval_set.json")
+EVAL_SET = EVAL_SET_PATH
 ARTICLE_IN_TEXT = re.compile(r"第[零一二三四五六七八九十百千万]+条")
 CITATION_IN_ANSWER = re.compile(r"《([^》]{2,40})》\s*第([零一二三四五六七八九十百千万]+)条")
 # 检索片段的结构化标题，例如：【法条片段 1】《中华人民共和国社会保险法》第八十三条（第十章 …）
@@ -171,8 +172,28 @@ def judge_faithfulness(context: str, answer: str) -> dict:
         return {"ratio": None, "unsupported": [], "labeled": []}
 
 
-def load_eval_set(path: str = EVAL_SET) -> list[dict]:
-    with open(path, encoding="utf-8") as handle:
+def resolve_eval_set(path: str | None) -> str:
+    """把 --eval-set 参数解析成绝对路径。
+
+    为什么要有它：原来评估集路径是模块级常量（EVAL_SET），**换一套题必须改代码**。
+    多业务线、多语料版本对比、临时回归子集都会需要换题集，写死路径会立刻卡住。
+
+    规则：
+      1. 不传 → 用默认的 eval/eval_set.json（保持原有行为不变）；
+      2. 传相对路径 → 相对**当前工作目录**解析（与命令行直觉一致）；
+      3. 路径不存在 → 直接报错退出，不静默回退到默认题集
+         （静默回退会让「我明明指定了没跑过的题集」变成一次假评估）。
+    """
+    target = path or EVAL_SET
+    resolved = os.path.abspath(target)
+    if not os.path.isfile(resolved):
+        raise SystemExit("评估集文件不存在: %s" % resolved)
+    return resolved
+
+
+def load_eval_set(path: str | None = None) -> list[dict]:
+    """读取评估集。不传路径时用默认题集（保持既有调用方兼容）。"""
+    with open(path or EVAL_SET, encoding="utf-8") as handle:
         return json.load(handle)
 
 
@@ -374,14 +395,21 @@ def main() -> int:
                         help="用 LLM 裁判复核拒答判定（每条 reject 用例多一次调用），并与正则做交叉验证")
     parser.add_argument("--judge-faithfulness", action="store_true",
                         help="用 LLM 裁判评估忠实度：回答的结论有没有检索片段支撑（每条多一次调用）")
+    parser.add_argument("--eval-set", default="",
+                        help="指定评估集 JSON 路径（默认用 eval/eval_set.json）。"
+                             "换一套题不再需要改代码 —— 多业务线/多语料版本对比时必须能换题集")
     args = parser.parse_args()
 
-    cases = load_eval_set()
+    eval_set_path = resolve_eval_set(args.eval_set)
+    cases = load_eval_set(eval_set_path)
+    print("评估集: %s（%d 条）" % (eval_set_path, len(cases)))
     if args.ids:
         wanted = {int(x) for x in args.ids.split(",") if x.strip()}
         cases = [c for c in cases if c["id"] in wanted]
+        print("按 --ids 过滤后: %d 条" % len(cases))
     elif args.limit:
         cases = cases[:args.limit]
+        print("按 --limit 截取前 %d 条" % len(cases))
 
     agent = get_agent()
 

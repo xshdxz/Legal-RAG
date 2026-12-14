@@ -16,7 +16,7 @@
   - 只调阈值                      → 放行，但告警「未按标定值使用」
   - profile 名字写错              → 启动报错，并列出可用项
 
-新查询模式想转正，必须先用 test/tune_threshold.py 标定出阈值，
+新查询模式想转正，必须先用 scripts/tune_threshold.py 标定出阈值，
 然后在 RERANK_PROFILES 里补一条、在 basis 里写明依据 —— 少一步都进不了表。
 
 零依赖（只用标准库 + logging_utils），可在 CI 里单测。
@@ -51,12 +51,12 @@ RERANK_PROFILES: dict[str, RerankProfile] = {
         name="rewritten",
         query="rewritten",
         threshold=0.30,
-        basis="test/tune_threshold.py 27 题标定：阈值 0.02~0.60 法律命中率恒 96.3%、"
+        basis="scripts/tune_threshold.py 27 题标定：阈值 0.02~0.60 法律命中率恒 96.3%、"
               "空结果恒 0，取安全区中部 0.30（距崩溃点 0.70 有两倍余量）",
     ),
     # original / both 故意不在表里：从未完成阈值标定。
     # original 的分数分布低一个数量级，可用阈值只有 0.02 一个点（0.10 就出空结果），
-    # 相当于把过滤功能废掉；要启用请先跑 test/tune_threshold.py 标定，再补条目。
+    # 相当于把过滤功能废掉；要启用请先跑 scripts/tune_threshold.py 标定，再补条目。
 }
 
 
@@ -101,10 +101,10 @@ def resolve_profile(name: str | None = None,
             raise ValueError(
                 "换了重排打分查询（%s → %s）会改变分数分布，旧阈值不再适用；"
                 "必须同时给出重新标定的 SCORE_THRESHOLD。"
-                "请先运行 test/tune_threshold.py 为新查询标定阈值，再一起配置。"
+                "请先运行 scripts/tune_threshold.py 为新查询标定阈值，再一起配置。"
                 % (profile.query, query))
         logger.warning("重排配置未标定（自定义组合）：query=%s, threshold=%s（仅限实验；"
-                       "正式使用前请用 test/tune_threshold.py 标定并写入 RERANK_PROFILES）",
+                       "正式使用前请用 scripts/tune_threshold.py 标定并写入 RERANK_PROFILES）",
                        query, threshold)
     elif threshold_override is not None:
         logger.warning("SCORE_THRESHOLD=%s 未按标定值（%.2f）使用", threshold, profile.threshold)

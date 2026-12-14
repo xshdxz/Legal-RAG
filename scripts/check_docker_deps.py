@@ -12,7 +12,7 @@
 所以「改 Dockerfile 忘了改依赖」或反过来，都会在这里立刻暴露。
 
 用法：
-    python test/check_docker_deps.py
+    python scripts/check_docker_deps.py
 """
 from __future__ import annotations
 
@@ -29,6 +29,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REQUIREMENTS = os.path.join(ROOT, "requirements.txt")
 DOCKERFILE = os.path.join(ROOT, "Dockerfile")
 PIN = re.compile(r"^([A-Za-z0-9_.\-]+)==([^;\s]+)")
+EXTRA_INDEX = re.compile(r"^--extra-index-url\s+(\S+)")
 FROM_PY = re.compile(r"^FROM\s+python:(\d+)\.(\d+)", re.MULTILINE)
 
 
@@ -70,7 +71,41 @@ def verdict(files: list, major: int, minor: int) -> tuple[str, str]:
     return "uninstallable", "既无 wheel 也无源码包，现有: " + ",".join(tags)
 
 
-def check(name: str, version: str, major: int, minor: int) -> tuple:
+def _fetch_extra_index_files(name: str, version: str, extra_indexes: tuple[str, ...]) -> list[str]:
+    """从 --extra-index-url 的 PEP 503 simple 页面读取匹配指定版本的包文件名。"""
+    normalized = name.lower().replace("_", "-")
+    encoded_ver = version.replace("+", "%2B")
+    for index_url in extra_indexes:
+        url = f"{index_url.rstrip('/')}/{normalized}/"
+        try:
+            with urllib.request.urlopen(url, timeout=25) as response:
+                html = response.read().decode("utf-8", errors="ignore")
+        except Exception:                                      # noqa: BLE001
+            continue
+        files = re.findall(r">([^<]+\.(?:whl|tar\.gz|zip))<", html)
+        matched = [f for f in files if version in f or encoded_ver in f]
+        if matched:
+            return matched
+    return []
+
+
+def check(name: str, version: str, major: int, minor: int,
+          extra_indexes: tuple[str, ...] = ()) -> tuple:
+    if "+" in version:
+        extra_files = _fetch_extra_index_files(name, version, extra_indexes)
+        if extra_files:
+            level, note = verdict(extra_files, major, minor)
+            return name, version, level, note + "（extra-index）"
+        base_version = version.split("+", 1)[0]
+        url = "https://pypi.org/pypi/%s/%s/json" % (name, base_version)
+        try:
+            with urllib.request.urlopen(url, timeout=25) as response:
+                files = [f["filename"] for f in json.load(response).get("urls", [])]
+        except Exception as exc:                               # noqa: BLE001
+            return name, version, "uninstallable", "查询失败: %s" % type(exc).__name__
+        level, note = verdict(files, major, minor)
+        return name, version, level, note + "（来自 extra-index，按基础版本校验）"
+
     url = "https://pypi.org/pypi/%s/%s/json" % (name, version)
     try:
         with urllib.request.urlopen(url, timeout=25) as response:
@@ -84,16 +119,23 @@ def check(name: str, version: str, major: int, minor: int) -> tuple:
 def main() -> int:
     major, minor = target_python()
     packages = []
+    extra_indexes: list[str] = []
     for line in open(REQUIREMENTS, encoding="utf-8"):
-        match = PIN.match(line.strip())
-        if match:
+        stripped = line.strip()
+        if idx_match := EXTRA_INDEX.match(stripped):
+            extra_indexes.append(idx_match.group(1))
+            continue
+        if match := PIN.match(stripped):
             packages.append((match.group(1), match.group(2)))
     print("Dockerfile 目标 Python: %d.%d" % (major, minor))
     print("requirements.txt 固定版本包: %d 个\n" % len(packages))
 
     hard, soft = [], []
+    extra_tuple = tuple(extra_indexes)
     with concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
-        for name, version, level, note in pool.map(lambda p: check(*p, major, minor), packages):
+        for name, version, level, note in pool.map(
+            lambda p: check(*p, major, minor, extra_tuple), packages
+        ):
             if level == "source":
                 soft.append((name, version, note))
             elif level == "uninstallable":

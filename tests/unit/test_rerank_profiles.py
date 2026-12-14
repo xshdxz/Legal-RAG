@@ -7,7 +7,7 @@
 而且**不报错**，只是安静地答错。
 所以这里的判定是「换查询必须连带给阈值」的强制点，写错的后果是那道闸门形同虚设。
 
-用法：python -m pytest test/unit/test_rerank_profiles.py
+用法：python -m pytest tests/unit/test_rerank_profiles.py
 """
 from __future__ import annotations
 

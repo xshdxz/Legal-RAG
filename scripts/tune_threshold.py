@@ -18,9 +18,9 @@
      所以文件里记录打分查询 / 候选上限 / 题数，对不上就自动重跑。
 
 用法：
-    python test/tune_threshold.py                # 首次跑会缓存候选，约 5 分钟
-    python test/tune_threshold.py --refresh      # 强制重新检索
-    RERANK_QUERY=original SCORE_THRESHOLD=0.02 python test/tune_threshold.py --refresh
+    python scripts/tune_threshold.py                # 首次跑会缓存候选，约 5 分钟
+    python scripts/tune_threshold.py --refresh      # 强制重新检索
+    RERANK_QUERY=original SCORE_THRESHOLD=0.02 python scripts/tune_threshold.py --refresh
         # 给另一种打分查询收集候选。注意必须**同时**给 SCORE_THRESHOLD：
         # 换打分查询 = 换一套分数标定，src/rerank_profiles.py 会拒绝「只换查询不给阈值」
         # （那正是历史上把检索打空的组合）。收集候选这一步不看阈值，占位值即可；
@@ -36,6 +36,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from src.paths import EVAL_DIR, EVAL_SET_PATH  # noqa: E402
 from src.retriever import (  # noqa: E402
     RERANK_MAX_CANDIDATES,
     RERANK_QUERY,
@@ -43,12 +44,11 @@ from src.retriever import (  # noqa: E402
     rank_candidates,
 )
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-EVAL_SET = os.path.join(ROOT, "eval_set.json")
+EVAL_SET = EVAL_SET_PATH
 # 缓存按打分查询分开存：一种模式一个文件。
 # 之前是共用一个 threshold_cache.json，于是「当前模式的缓存」和「某个模式的存档」
 # 会同时存在、内容还可能相同 —— 既乱又容易看错。现在文件名自带模式，一一对应。
-CACHE = os.path.join(ROOT, "docs", "reports", "threshold_cache.%s.json" % RERANK_QUERY)
+CACHE = os.path.join(EVAL_DIR, "threshold_cache.%s.json" % RERANK_QUERY)
 
 # 从很宽的范围扫，才能看出「从哪里开始掉」
 THRESHOLDS = (0.02, 0.10, 0.20, 0.30, 0.40, 0.50, 0.60, 0.70, 0.80)

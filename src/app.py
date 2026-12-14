@@ -1,4 +1,3 @@
-import hmac
 import os
 import sys
 import uuid
@@ -116,39 +115,6 @@ def delete_thread(redis_client, thread_id: str) -> None:
         st.error(f"删除会话失败: {exc}")
 
 
-def require_password() -> bool:
-    """可选的访问口令。
-
-    为什么需要：应用一旦监听 0.0.0.0，任何能访问到这个端口的人都能直接用，
-    而它背后是按量付费的 DeepSeek API —— 等于把自己的 API 额度公开出去。
-    设置了环境变量 APP_PASSWORD 就启用口令；不设置则直接放行（本机自用）。
-    校验必须放在渲染侧边栏之前，否则会话列表会先泄漏出去。
-    """
-    expected = os.getenv("APP_PASSWORD", "").strip()
-    if not expected or st.session_state.get("authenticated"):
-        return True
-
-    st.markdown("<h2 style='text-align:center;'>⚖️ AI 法律顾问</h2>", unsafe_allow_html=True)
-    st.caption("该服务已启用访问口令，请输入后再使用。")
-    password = st.text_input("访问口令", type="password", key="password_input")
-    if st.button("进入", use_container_width=True):
-        # compare_digest 做常数时间比较，避免用响应时间逐位试探口令
-        if hmac.compare_digest(password or "", expected):
-            st.session_state.authenticated = True
-            st.session_state.login_failures = 0
-            st.rerun()
-        st.session_state.login_failures = st.session_state.get("login_failures", 0) + 1
-        if st.session_state.login_failures >= 5:
-            st.error("口令错误次数过多，请刷新页面后重试。")
-        else:
-            st.error("口令错误。")
-    return False
-
-
-if not require_password():
-    st.stop()
-
-
 def load_history(agent, thread_id: str) -> list:
     """从 LangGraph 检查点读取会话历史。
 
@@ -203,6 +169,17 @@ with st.sidebar:
     # 3.2 的「历史列表」不在这里渲染 —— 它必须排在聊天处理之后，原因见脚本末尾。
 
 # ================= 4. 主聊天区域 =================
+# 4.0 记忆后端降级 = 常驻横幅（不是一行小字）
+# 为什么放主区域顶部而不是只放侧边栏：实测降级后「侧边栏历史列表 + 删除会话」都会报超时，
+# 而对话本身仍然正常 —— 用户看到的现象是「这软件坏了一半」，却不知道原因。
+# 只在侧边栏给一行小字，用户不会往那儿看。降级必须自己走到用户面前。
+if getattr(agent, "memory_backend", "redis") != "redis":
+    st.error(
+        "⚠️ **记忆后端已降级为进程内**：Redis 未连接，本次对话不会被保存，"
+        "**重启应用后历史会全部丢失**；右上角的历史列表与「删除会话」按钮也不可用。\n\n"
+        "当前对话仍然可以正常提问。恢复方法：启动 Redis（`docker compose up -d redis`）后重启应用。"
+    )
+
 # 先把历史读出来：欢迎屏和渲染都要用它（顺序不能颠倒，否则会 NameError）
 _history = load_history(agent, st.session_state.thread_id)
 
@@ -262,7 +239,8 @@ def stream_agent_response(prompt: str, config: dict):
     for msg, metadata in agent.stream(
             {"messages": [("user", prompt)]}, config=config, stream_mode="messages"
     ):
-        if metadata.get("langgraph_node") == "agent" and msg.content:
+        # langchain.agents.create_agent 的模型节点名为 "model"（旧版 create_react_agent 为 "agent"）
+        if metadata.get("langgraph_node") in ("model", "agent") and msg.content:
             full_answer += msg.content
             step_text[msg.id] = step_text.get(msg.id, "") + msg.content
             yield msg.content

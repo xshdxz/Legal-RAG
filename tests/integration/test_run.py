@@ -1,16 +1,18 @@
 """Agent 端到端冒烟测试：打印 ReAct 的节点流转、工具调用与最终回答。
 
 用法：
-    python test/test_run.py                        # 默认问题
-    python test/test_run.py "试用期被辞退有赔偿吗？"
+    python tests/integration/test_run.py                        # 默认问题
+    python tests/integration/test_run.py "试用期被辞退有赔偿吗？"
 """
 from __future__ import annotations
 
-import os
 import sys
 import uuid
+from pathlib import Path
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ROOT = str(Path(__file__).resolve().parents[2])
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
 
 from langchain_core.messages import ToolMessage  # noqa: E402
 

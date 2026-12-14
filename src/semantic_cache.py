@@ -22,16 +22,20 @@ from functools import lru_cache
 from langchain_chroma import Chroma
 from langchain_core.documents import Document
 
-from src.cache_policy import is_fresh
-from src.config import PROJECT_ROOT, get_embeddings
+from src.cache_policy import is_compatible_query, is_fresh
+from src.config import get_embeddings
 from src.logging_utils import get_logger
+from src.paths import CACHE_DB_DIR
 
 logger = get_logger(__name__)
 
-CACHE_COLLECTION = "semantic_cache"
-CACHE_VERSION = os.getenv("CACHE_VERSION", "v2")   # 改了 Prompt / 检索参数就把它改掉，整库失效
-SIMILARITY_THRESHOLD = 0.88                        # 判定「同一个问题」的相似度门槛
-DEDUP_THRESHOLD = 0.96                             # 判重门槛：超过就认为重复，覆盖而不是新增
+# 新集合名：Chroma 对既有集合静默忽略 collection_metadata={"hnsw:space": "cosine"}，
+# 原 semantic_cache 集合固定为 L2，必须切到新集合名才能真正启用余弦空间。
+CACHE_COLLECTION = "semantic_cache_cosine"
+CACHE_VERSION = os.getenv("CACHE_VERSION", "v3")   # 改了 Prompt / 检索参数 / 距离空间就改它，整库失效
+SIMILARITY_THRESHOLD = 0.88                        # 余弦空间下判定「同一个问题」的相似度门槛
+DEDUP_THRESHOLD = 0.94                             # 余弦空间下判重门槛：超过就认为重复，覆盖而不是新增
+CACHE_SEARCH_K = 3                                 # 查多条候选，防止 Top-1 因条号不兼容或过期被误拦截
 TTL_SECONDS = int(os.getenv("CACHE_TTL_SECONDS", str(30 * 24 * 3600)))   # 默认 30 天
 MAX_ENTRIES = int(os.getenv("CACHE_MAX_ENTRIES", "2000"))
 
@@ -39,12 +43,12 @@ MAX_ENTRIES = int(os.getenv("CACHE_MAX_ENTRIES", "2000"))
 @lru_cache(maxsize=1)
 def get_cache_store() -> Chroma:
     """惰性加载缓存库：import 本模块不再顺带把 embedding 模型拉起来。"""
-    path = os.path.join(PROJECT_ROOT, "chroma_cache")
-    logger.info("加载语义缓存库: %s", path)
+    logger.info("加载语义缓存库: %s（集合 %s，cosine）", CACHE_DB_DIR, CACHE_COLLECTION)
     return Chroma(
         collection_name=CACHE_COLLECTION,
         embedding_function=get_embeddings(),
-        persist_directory=path,
+        persist_directory=CACHE_DB_DIR,
+        collection_metadata={"hnsw:space": "cosine"},
     )
 
 
@@ -58,22 +62,29 @@ def _is_fresh(meta: dict) -> bool:
 
 
 def get_cached_response(query: str, threshold: float = SIMILARITY_THRESHOLD) -> str | None:
-    """查缓存。命中且未过期才返回答案，否则返回 None（调用方继续走完整链路）。"""
+    """查缓存。命中、条号兼容且未过期才返回答案，否则返回 None（调用方继续走完整链路）。"""
     try:
         store = get_cache_store()
-        results = store.similarity_search_with_relevance_scores(query, k=1)
+        count = store._collection.count()
+        if count <= 0:
+            return None
+        results = store.similarity_search_with_relevance_scores(query, k=min(CACHE_SEARCH_K, count))
         if not results:
             return None
-        doc, score = results[0]
-        meta = doc.metadata or {}
-        logger.debug("缓存最高相似度 %.4f（阈值 %.2f，版本 %s）", score, threshold, meta.get("cache_version"))
-        if score < threshold:
-            return None
-        if not _is_fresh(meta):
-            logger.info("缓存命中但已失效（版本不符或过期），忽略")
-            return None
-        logger.info("缓存命中，相似度 %.4f", score)
-        return meta.get("response")
+        for doc, score in results:
+            meta = doc.metadata or {}
+            logger.debug("缓存候选相似度 %.4f（阈值 %.2f，版本 %s）", score, threshold, meta.get("cache_version"))
+            if score < threshold:
+                break
+            if not is_compatible_query(query, doc.page_content):
+                logger.debug("缓存条号不兼容，跳过候选")
+                continue
+            if not _is_fresh(meta):
+                logger.info("缓存命中但已失效（版本不符或过期），忽略")
+                continue
+            logger.info("缓存命中，相似度 %.4f", score)
+            return meta.get("response")
+        return None
     except Exception as exc:                       # noqa: BLE001 - 缓存故障不该影响主流程
         logger.warning("读取缓存失败: %s", exc)
         return None
@@ -92,9 +103,15 @@ def update_cache(query: str, response: str) -> None:
         }
 
         # 1) 近重复覆盖：同一个问题的不同措辞只保留最新答案，避免缓存里堆一堆近似条目
-        duplicates = store.similarity_search_with_relevance_scores(query, k=1)
-        if duplicates and duplicates[0][1] >= DEDUP_THRESHOLD and duplicates[0][0].id:
-            store.delete(ids=[duplicates[0][0].id])
+        count = store._collection.count()
+        if count > 0:
+            duplicates = store.similarity_search_with_relevance_scores(query, k=min(CACHE_SEARCH_K, count))
+            dup_ids = [
+                doc.id for doc, score in duplicates
+                if score >= DEDUP_THRESHOLD and is_compatible_query(query, doc.page_content) and doc.id
+            ]
+            if dup_ids:
+                store.delete(ids=dup_ids)
 
         store.add_documents([Document(page_content=query, metadata=payload)])
         logger.info("已写入语义缓存")

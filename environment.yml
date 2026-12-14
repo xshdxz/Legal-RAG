@@ -2,14 +2,13 @@
 #
 #     conda env create -f environment.yml
 #     conda activate legal_agent
-#     pip install -r requirements-torch.txt
 #     pip install -r requirements.txt
 #
 # 说明：Python 版本固定为 3.11。
 # **Docker 镜像也必须是 3.11**（Dockerfile 的 FROM）—— requirements.txt 是从 3.11 冻结的，
 # 换成 3.10 会让 numpy / pandas / scipy / scikit-learn / onnxruntime 找不到 wheel 而构建失败。
-# 改 Dockerfile 的 FROM 之前，先跑 python test/check_docker_deps.py 预检。
-# 依赖的精确版本固定在 requirements*.txt 里，这里只负责解释器与 pip。
+# 改 Dockerfile 的 FROM 之前，先跑 python scripts/check_docker_deps.py 预检。
+# 依赖的精确版本固定在 requirements.txt 里（含 CPU 版 PyTorch extra-index），这里只负责解释器与 pip。
 name: legal_agent
 channels:
   - defaults
